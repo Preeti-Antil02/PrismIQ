@@ -2148,6 +2148,36 @@ def _background_pipeline_worker(tenant_id: str, is_first_run: bool = False, sour
 _PIPELINE_STATUS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
+def _compute_pipeline_progress_percent(
+    status_val: str,
+    phase: str,
+    completed_companies: int,
+    total_companies: int,
+) -> int:
+    """Compute a monotonic 0-100 progress percentage from pipeline phase and company count."""
+    if status_val == "completed" or phase == "completed":
+        return 100
+    if status_val == "idle" or phase == "idle":
+        return 0
+    p = (phase or "").lower()
+    if p == "initializing":
+        return 6
+    if p in ("fetching_signals", "collecting", "monitoring", "background_research"):
+        ratio = completed_companies / max(total_companies, 1)
+        return min(45, max(10, 10 + int(round(35 * ratio))))
+    if p == "filtering_noise":
+        return 52
+    if p in ("consolidating_events", "consolidating"):
+        return 64
+    if p == "analyzing":
+        return 78
+    if p == "synthesizing":
+        return 88
+    if p == "generating_brief":
+        return 95
+    return 15 if status_val == "running" else 0
+
+
 @app.get("/api/pipeline/status")
 def get_pipeline_status(
     tenant_id: str = Depends(get_current_tenant),
@@ -2171,6 +2201,10 @@ def get_pipeline_status(
             "total_companies": 0,
             "completed_companies": 0,
             "completed_company_names": [],
+            "signals_found": 0,
+            "events_found": 0,
+            "high_priority_found": 0,
+            "progress_percent": 0,
             "source_health": {},
             "source_errors": {},
             "is_active": False,
@@ -2197,8 +2231,19 @@ def get_pipeline_status(
         and run_total < current_tracked_count
     )
 
+    progress_percent = _compute_pipeline_progress_percent(
+        str(progress.get("status") or ""),
+        str(progress.get("current_phase") or ""),
+        int(progress.get("completed_companies") or 0),
+        int(run_total or 0),
+    )
+
     res = {
         **progress,
+        "signals_found": int(progress.get("signals_found") or 0),
+        "events_found": int(progress.get("events_found") or 0),
+        "high_priority_found": int(progress.get("high_priority_found") or 0),
+        "progress_percent": progress_percent,
         "is_active": is_active,
         "current_tracked_count": current_tracked_count,
         "needs_resweep": needs_resweep,

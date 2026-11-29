@@ -293,3 +293,66 @@ nextjs-portal,
   -ms-overflow-style: none !important;
   scrollbar-width: none !important;
 }
+
+/* PrismIQ Pipeline Orbital & Flow Animations */
+@keyframes prismOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-prism-orbit {
+  animation: prismOrbit 1.8s linear infinite;
+}
+
+@keyframes prismHaloPulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.85;
+  }
+}
+
+.animate-prism-halo {
+  animation: prismHaloPulse 2s ease-in-out infinite;
+}
+
+@keyframes prismFlowShimmer {
+  0% {
+    filter: brightness(0.95);
+  }
+  50% {
+    filter: brightness(1.18);
+  }
+  100% {
+    filter: brightness(0.95);
+  }
+}
+
+.animate-prism-shimmer {
+  animation: prismFlowShimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes prismCompletionPop {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.5;
+  }
+  60% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-prism-pop {
+  animation: prismCompletionPop 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

@@ -3799,6 +3799,9 @@ def create_pipeline_run(
         "first_visible_data_at": None,
         "time_to_first_data_seconds": None,
         "is_first_run": is_first_run,
+        "signals_found": 0,
+        "events_found": 0,
+        "high_priority_found": 0,
         "started_at": now_iso,
         "updated_at": now_iso,
         "completed_at": None,
@@ -3842,6 +3845,9 @@ def update_pipeline_progress(
     message: Optional[str] = None,
     source_health: Optional[Dict[str, Any]] = None,
     source_errors: Optional[Dict[str, Any]] = None,
+    signals_found: Optional[int] = None,
+    events_found: Optional[int] = None,
+    high_priority_found: Optional[int] = None,
 ) -> None:
     """Update progress telemetry for an active run."""
     if is_dry_run():
@@ -3858,6 +3864,9 @@ def update_pipeline_progress(
         if message: rec["progress_message"] = message
         if source_health: rec["source_health"].update(source_health)
         if source_errors: rec["source_errors"].update(source_errors)
+        if signals_found is not None: rec["signals_found"] = signals_found
+        if events_found is not None: rec["events_found"] = events_found
+        if high_priority_found is not None: rec["high_priority_found"] = high_priority_found
         rec["updated_at"] = now_iso
 
     if not is_test_environment() and is_live_write_permitted():
@@ -3984,8 +3993,10 @@ def complete_pipeline_run(
 
 def _format_run_progress_row(row: Any) -> Dict[str, Any]:
     """Helper to convert a pipeline_run_progress row into a clean dictionary."""
+    run_id = str(row[0])
+    mem = _IN_MEMORY_RUN_PROGRESS.get(run_id) or {}
     return {
-        "run_id": str(row[0]),
+        "run_id": run_id,
         "tenant_id": str(row[1]) if row[1] else None,
         "status": row[2],
         "current_phase": row[3],
@@ -4001,6 +4012,9 @@ def _format_run_progress_row(row: Any) -> Dict[str, Any]:
         "first_visible_data_at": row[13].isoformat() if hasattr(row[13], "isoformat") else (str(row[13]) if row[13] else None),
         "time_to_first_data_seconds": float(row[14]) if row[14] is not None else None,
         "is_first_run": bool(row[15]),
+        "signals_found": mem.get("signals_found", 0),
+        "events_found": mem.get("events_found", 0),
+        "high_priority_found": mem.get("high_priority_found", 0),
         "started_at": row[16].isoformat() if hasattr(row[16], "isoformat") else str(row[16]),
         "updated_at": row[17].isoformat() if hasattr(row[17], "isoformat") else str(row[17]),
         "completed_at": row[18].isoformat() if hasattr(row[18], "isoformat") else (str(row[18]) if row[18] else None),

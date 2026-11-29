@@ -43,6 +43,7 @@ import {
   type EvidenceItem,
   PrismCompanyBadge,
 } from "./PrismPrimitives";
+import { IntelligenceLoadingOrb } from "./IntelligenceLoadingOrb";
 
 // ============================================================================
 // Workspace Context & Known Test Tenants
@@ -93,6 +94,7 @@ interface WorkspaceContextType {
   config: WorkspaceConfig | null;
   pipeline: PipelineProgress | null;
   pipelineSyncVersion: number;
+  pipelineJustCompleted: boolean;
   switchWorkspace: (tenantId: string) => void;
   triggerSweep: () => Promise<void>;
   isSweeping: boolean;
@@ -107,6 +109,7 @@ const WorkspaceContext = React.createContext<WorkspaceContextType>({
   config: null,
   pipeline: null,
   pipelineSyncVersion: 0,
+  pipelineJustCompleted: false,
   switchWorkspace: () => { },
   triggerSweep: async () => { },
   isSweeping: false,
@@ -256,6 +259,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [config, setConfig] = React.useState<WorkspaceConfig | null>(null);
   const [pipeline, setPipeline] = React.useState<PipelineProgress | null>(null);
   const [pipelineSyncVersion, setPipelineSyncVersion] = React.useState(0);
+  const [pipelineJustCompleted, setPipelineJustCompleted] = React.useState(false);
+  const completionTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isSweeping, setIsSweeping] = React.useState(false);
 
   // Evidence Drawer state
@@ -314,15 +319,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       const p = await fetchPipelineStatus(activeTenantId);
       const prev = prevPipelineRef.current;
       const didFinish = Boolean(prev?.is_active && !p.is_active);
-      const didProgress =
-        prev !== null &&
-        ((p.completed_companies ?? 0) > (prev.completed_companies ?? 0) ||
-          (p.is_active && p.current_phase !== prev.current_phase) ||
-          (p.status !== prev.status && (p.status === "completed" || p.status === "idle")));
       prevPipelineRef.current = p;
       setPipeline(p);
-      if (didFinish || didProgress) {
+      if (didFinish) {
         setPipelineSyncVersion((v) => v + 1);
+        if (p.status === "completed" || p.status === "idle") {
+          setPipelineJustCompleted(true);
+          if (completionTimerRef.current) clearTimeout(completionTimerRef.current);
+          completionTimerRef.current = setTimeout(() => {
+            setPipelineJustCompleted(false);
+          }, 4000);
+        }
       }
     } catch {
       // Graceful fallback
@@ -427,6 +434,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         config,
         pipeline,
         pipelineSyncVersion,
+        pipelineJustCompleted,
         switchWorkspace,
         triggerSweep,
         isSweeping,
@@ -734,15 +742,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               {workspaceHydrated ? (
                 children
               ) : (
-                <div className="space-y-4 pb-6 animate-pulse w-full">
-                  <div className="h-16 bg-white rounded-2xl border border-zinc-200" />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                    <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-                    <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-                    <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-                    <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-                  </div>
-                </div>
+                <IntelligenceLoadingOrb
+                  mode="compact"
+                  targetCompany={targetCompany}
+                  label="Initializing Workspace..."
+                  subtitle="Restoring active workspace context and verified intelligence."
+                />
               )}
             </main>
           </div>

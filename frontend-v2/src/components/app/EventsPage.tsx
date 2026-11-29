@@ -28,6 +28,8 @@ import {
   Flame,
 } from "lucide-react";
 import { useWorkspace, useAppEvidence } from "./AppShell";
+import { IntelligenceLoadingOrb } from "./IntelligenceLoadingOrb";
+import { FloatingPipelineIndicator } from "./FloatingPipelineIndicator";
 import {
   PrismCard,
   PrismTierBadge,
@@ -46,7 +48,7 @@ import {
 } from "@/lib/api";
 
 export function EventsPage() {
-  const { targetCompany, tenantId, pipelineSyncVersion } = useWorkspace();
+  const { targetCompany, tenantId, pipeline, pipelineSyncVersion, pipelineJustCompleted } = useWorkspace();
   const { openEvidence } = useAppEvidence();
 
   const [loading, setLoading] = React.useState(true);
@@ -164,8 +166,24 @@ export function EventsPage() {
     setSelectedConfidence("ALL");
   };
 
+  if (loading || pipeline?.is_active) {
+    return (
+      <IntelligenceLoadingOrb
+        mode={pipeline?.is_active ? "pipeline" : "compact"}
+        targetCompany={targetCompany}
+        pipeline={pipeline}
+        label={pipeline?.is_active ? undefined : `Loading ${targetCompany} Events...`}
+      />
+    );
+  }
+
   return (
     <div className="space-y-10 pb-16">
+      <FloatingPipelineIndicator
+        pipeline={pipeline}
+        justCompleted={pipelineJustCompleted}
+        targetCompany={targetCompany}
+      />
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[rgba(20,20,30,0.07)]">
         <div>

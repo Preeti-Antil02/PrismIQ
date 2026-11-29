@@ -447,6 +447,8 @@ def monitoring_node(state: PipelineState) -> Dict[str, Any]:
                 current_company=comp,
                 message=msg,
                 source_health=all_health,
+                signals_found=len(all_signals),
+                events_found=len(all_events),
             )
 
     logger.info(
@@ -600,6 +602,13 @@ def event_consolidation_node(state: PipelineState) -> Dict[str, Any]:
 
     if not storage.is_dry_run():
         storage.save_events(events, filepath=state.get("events_storage_path"), tenant_id=state.get("tenant_id"))
+        if run_id:
+            storage.update_pipeline_progress(
+                run_id,
+                phase="consolidating_events",
+                events_found=len(events),
+                message=f"Consolidated {len(kept_signals)} signals into {len(events)} events",
+            )
     logger.info(f"Event Consolidation: {len(kept_signals)} signals consolidated into {len(events)} events.")
     logger.info(f"Phase 1 (Global Shared Fact-Gathering) completed in {phase1_dur:.1f}s.")
     return {"consolidated_events": events, "phase_timing": phase_timing}
@@ -733,9 +742,14 @@ def analysis_node(state: PipelineState) -> Dict[str, Any]:
 
     if run_id:
         if not storage.is_dry_run():
+            hp_count = sum(
+                1 for f in primary_findings
+                if str(f.get("tier") or "").lower() in ("must-know", "critical", "high")
+            )
             storage.update_pipeline_progress(
                 run_id,
                 phase="analyzing",
+                high_priority_found=hp_count,
                 message=f"Strategic impact analysis complete across {len(tenants)} active tenant contexts",
             )
 

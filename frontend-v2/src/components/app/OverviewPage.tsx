@@ -27,6 +27,8 @@ import {
   FileText,
 } from "lucide-react";
 import { useWorkspace } from "./AppShell";
+import { IntelligenceLoadingOrb } from "./IntelligenceLoadingOrb";
+import { FloatingPipelineIndicator } from "./FloatingPipelineIndicator";
 import {
   fetchOverview,
   updateNextBestActionStatus,
@@ -208,7 +210,7 @@ function IsometricRobotGraphic() {
 
 export function OverviewPage() {
   const router = useRouter();
-  const { targetCompany, tenantId, pipeline, pipelineSyncVersion } = useWorkspace();
+  const { targetCompany, tenantId, pipeline, pipelineSyncVersion, pipelineJustCompleted } = useWorkspace();
 
   const [data, setData] = React.useState<OverviewPayload | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -288,21 +290,13 @@ export function OverviewPage() {
     }
   };
 
-  if (loading) {
+  if (loading || pipeline?.is_active) {
     return (
-      <div className="space-y-4 pb-6 animate-pulse w-full">
-        <div className="h-16 bg-white rounded-2xl border border-zinc-200" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-          <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-          <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-          <div className="h-20 bg-white rounded-2xl border border-zinc-200" />
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-7 h-64 bg-white rounded-2xl border border-zinc-200" />
-          <div className="lg:col-span-5 h-64 bg-white rounded-2xl border border-zinc-200" />
-        </div>
-      </div>
+      <IntelligenceLoadingOrb
+        mode={pipeline?.is_active ? "pipeline" : "compact"}
+        targetCompany={targetCompany}
+        pipeline={pipeline}
+      />
     );
   }
 
@@ -401,19 +395,12 @@ export function OverviewPage() {
         </div>
       </div>
 
-      {/* Live Pipeline Sweep Progress Banner */}
-      {pipeline?.is_active && (
-        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-purple-50/90 border border-purple-200/90 text-xs text-purple-950 shadow-2xs">
-          <div className="flex items-center gap-2.5 font-medium">
-            <span className="w-2 h-2 rounded-full bg-[#6e57dc] animate-ping shrink-0" />
-            <span>
-              <strong>Intelligence sweep running</strong> ({pipeline.completed_companies ?? 0}/
-              {pipeline.total_companies ?? 0} companies &bull; {pipeline.progress_message || "collecting market signals"}). Metrics will auto-refresh as verified events land.
-            </span>
-          </div>
-          <span className="text-[11px] font-bold text-[#6e57dc] shrink-0">Live Updating</span>
-        </div>
-      )}
+      {/* Live Pipeline Sweep Progress Indicator (Option B) */}
+      <FloatingPipelineIndicator
+        pipeline={pipeline}
+        justCompleted={pipelineJustCompleted}
+        targetCompany={targetCompany}
+      />
 
       {/* 2. TOP METRIC CARDS (4 Cards in a Row) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">

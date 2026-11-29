@@ -1117,6 +1117,10 @@ export interface PipelineProgress {
   first_visible_data_at?: string | null;
   time_to_first_data_seconds?: number | null;
   is_first_run?: boolean;
+  signals_found?: number;
+  events_found?: number;
+  high_priority_found?: number;
+  progress_percent?: number;
   started_at?: string;
   updated_at?: string;
   completed_at?: string | null;

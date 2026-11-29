@@ -28,6 +28,8 @@ import {
   Info,
 } from "lucide-react";
 import { useWorkspace, useAppEvidence } from "./AppShell";
+import { IntelligenceLoadingOrb } from "./IntelligenceLoadingOrb";
+import { FloatingPipelineIndicator } from "./FloatingPipelineIndicator";
 import {
   PrismCard,
   PrismTierBadge,
@@ -139,7 +141,7 @@ export function PrismScorableBar({
 // Main Brief Page
 // ============================================================================
 export function BriefPage() {
-  const { targetCompany, tenantId, triggerSweep, pipelineSyncVersion } = useWorkspace();
+  const { targetCompany, tenantId, triggerSweep, pipeline, pipelineSyncVersion, pipelineJustCompleted } = useWorkspace();
   const { openEvidence } = useAppEvidence();
 
   const [loading, setLoading] = React.useState(true);
@@ -277,13 +279,14 @@ export function BriefPage() {
     return true;
   };
 
-  if (loading && !selectedBrief) {
+  if ((loading && !selectedBrief) || pipeline?.is_active) {
     return (
-      <div className="space-y-6 max-w-5xl mx-auto py-6">
-        <div className="app-skeleton h-10 w-72 rounded-xl" />
-        <div className="app-skeleton h-4 w-96 rounded-lg" />
-        <PrismLoadingSkeleton count={4} />
-      </div>
+      <IntelligenceLoadingOrb
+        mode={pipeline?.is_active ? "pipeline" : "compact"}
+        targetCompany={targetCompany}
+        pipeline={pipeline}
+        label={pipeline?.is_active ? undefined : `Loading ${targetCompany} Executive Brief...`}
+      />
     );
   }
 
@@ -303,6 +306,11 @@ export function BriefPage() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-8 pb-20">
+      <FloatingPipelineIndicator
+        pipeline={pipeline}
+        justCompleted={pipelineJustCompleted}
+        targetCompany={targetCompany}
+      />
       {/* ============================================================
           1. Header & Meta Controls
          ============================================================ */}
