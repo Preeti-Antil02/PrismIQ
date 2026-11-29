@@ -27,6 +27,7 @@ import {
 import {
   fetchDeliveryConfig,
   saveDeliveryConfig,
+  triggerPumbleSync,
   type DeliveryConfig,
 } from "@/lib/api";
 
@@ -36,10 +37,16 @@ export function DeliveryPage() {
   const [deliveryTab, setDeliveryTab] = React.useState<"drift" | "routing">("drift");
   const [loading, setLoading] = React.useState(true);
   const [config, setConfig] = React.useState<DeliveryConfig | null>(null);
+  const [channelType, setChannelType] = React.useState<"pumble" | "slack" | "generic_webhook">("pumble");
   const [webhookUrl, setWebhookUrl] = React.useState("");
   const [channel, setChannel] = React.useState("");
   const [cadence, setCadence] = React.useState("daily");
   const [isEnabled, setIsEnabled] = React.useState(false);
+  const [pumbleChannelId, setPumbleChannelId] = React.useState("");
+  const [pumbleApiKey, setPumbleApiKey] = React.useState("");
+  const [inboundEnabled, setInboundEnabled] = React.useState(false);
+  const [syncingPumble, setSyncingPumble] = React.useState(false);
+  const [syncMessage, setSyncMessage] = React.useState<string | null>(null);
   const [showWebhook, setShowWebhook] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
   const [successMessage, setSuccessMessage] = React.useState<string | null>(null);
@@ -53,10 +60,14 @@ export function DeliveryPage() {
     try {
       const cfg = await fetchDeliveryConfig(tenantId);
       setConfig(cfg);
-      setWebhookUrl(cfg?.slack_webhook_url || "");
-      setChannel(cfg?.slack_channel || "#competitive-intelligence");
+      const ct = (cfg?.channel_type || "pumble") as "pumble" | "slack" | "generic_webhook";
+      setChannelType(ct);
+      setWebhookUrl(cfg?.webhook_url || cfg?.slack_webhook_url || "");
+      setChannel(cfg?.channel_name || cfg?.slack_channel || "#competitive-intelligence");
       setCadence(cfg?.delivery_cadence || "daily");
       setIsEnabled(Boolean(cfg?.is_enabled));
+      setPumbleChannelId(cfg?.pumble_channel_id || "");
+      setInboundEnabled(Boolean(cfg?.inbound_enabled));
     } catch (err: any) {
       setError(err.message || "Failed to load delivery configuration");
     } finally {
@@ -78,18 +89,26 @@ export function DeliveryPage() {
     try {
       const saved = await saveDeliveryConfig(
         {
+          channel_type: channelType,
+          webhook_url: webhookUrl.trim(),
           slack_webhook_url: webhookUrl.trim(),
           channel_name: channel.trim() || "#competitive-intelligence",
           is_active: isEnabled,
           delivery_cadence: cadence,
+          pumble_channel_id: pumbleChannelId.trim() || null,
+          pumble_api_key: pumbleApiKey.trim() || null,
+          inbound_enabled: inboundEnabled,
         },
         tenantId
       );
       setConfig(saved);
-      setWebhookUrl(saved.slack_webhook_url || "");
-      setChannel(saved.slack_channel || "");
+      setWebhookUrl(saved.webhook_url || saved.slack_webhook_url || "");
+      setChannel(saved.channel_name || saved.slack_channel || "");
       setCadence(saved.delivery_cadence || cadence);
       setIsEnabled(Boolean(saved.is_enabled));
+      setPumbleChannelId(saved.pumble_channel_id || "");
+      setPumbleApiKey("");
+      setInboundEnabled(Boolean(saved.inbound_enabled));
       setSuccessMessage("Delivery preferences saved successfully.");
       setTimeout(() => setSuccessMessage(null), 4000);
     } catch (err: any) {
@@ -99,7 +118,24 @@ export function DeliveryPage() {
     }
   };
 
-  const isConfigured = Boolean(config?.slack_webhook_url);
+  const handleTestPumbleSync = async () => {
+    setSyncingPumble(true);
+    setSyncMessage(null);
+    try {
+      const res = await triggerPumbleSync(tenantId);
+      setSyncMessage(
+        res.status === "skipped"
+          ? "Save a Pumble Channel ID & API Key first."
+          : `Synced: ${res.ingested || 0} new, ${res.duplicates || 0} duplicates.`
+      );
+    } catch (err: any) {
+      setSyncMessage(`Sync failed: ${err.message}`);
+    } finally {
+      setSyncingPumble(false);
+    }
+  };
+
+  const isConfigured = Boolean(config?.webhook_url || config?.slack_webhook_url);
 
   return (
     <div className={`space-y-6 pb-16 ${deliveryTab === "routing" ? "max-w-3xl" : "max-w-6xl"}`}>
@@ -226,7 +262,18 @@ export function DeliveryPage() {
           {/* Configuration Form */}
           <form onSubmit={handleSave} className="space-y-6">
             <PrismCard className="p-6 space-y-5">
-              <h3 className="app-title-sm">Slack Webhook Configuration</h3>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="app-title-sm">Outbound Webhook Configuration</h3>
+                <select
+                  value={channelType}
+                  onChange={(e) => setChannelType(e.target.value as "pumble" | "slack" | "generic_webhook")}
+                  className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-white text-xs font-bold text-[#0f172a]"
+                >
+                  <option value="pumble">Pumble (Recommended)</option>
+                  <option value="slack">Slack</option>
+                  <option value="generic_webhook">Generic HTTPS Webhook</option>
+                </select>
+              </div>
 
               <div>
                 <label className="block text-xs font-bold text-[#17171b] mb-1.5">
@@ -235,7 +282,13 @@ export function DeliveryPage() {
                 <div className="relative">
                   <input
                     type={showWebhook ? "text" : "password"}
-                    placeholder="https://hooks.slack.com/services/..."
+                    placeholder={
+                      channelType === "pumble"
+                        ? "https://api.pumble.com/workspaces/.../incomingWebhooks/postMessage/..."
+                        : channelType === "slack"
+                        ? "https://hooks.slack.com/services/..."
+                        : "https://..."
+                    }
                     value={webhookUrl}
                     onChange={(e) => setWebhookUrl(e.target.value)}
                     className="app-search-input w-full max-w-none pr-10 font-mono text-xs"
@@ -249,13 +302,15 @@ export function DeliveryPage() {
                   </button>
                 </div>
                 <p className="text-[11px] text-[#9ca3af] mt-1">
-                  Incoming webhook URL created in your Slack Workspace app settings.
+                  {channelType === "pumble"
+                    ? "Incoming webhook URL from Pumble Workspace Settings → Incoming Webhooks."
+                    : "Incoming webhook URL for automated daily competitive intelligence digests."}
                 </p>
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-[#17171b] mb-1.5">
-                  Target Slack Channel
+                  Target Channel
                 </label>
                 <input
                   type="text"
@@ -284,7 +339,7 @@ export function DeliveryPage() {
               <div className="pt-2 flex items-center justify-between border-t border-[rgba(20,20,30,0.06)]">
                 <div>
                   <div className="text-xs font-bold text-[#17171b]">
-                    Enable Slack Outbound Delivery
+                    Enable Outbound Delivery
                   </div>
                   <div className="text-[11px] text-[#70717a]">
                     Toggle automated delivery on or off without removing credentials.
@@ -295,8 +350,74 @@ export function DeliveryPage() {
                   type="checkbox"
                   checked={isEnabled}
                   onChange={(e) => setIsEnabled(e.target.checked)}
-                  className="w-4 h-4 rounded text-[#6e57dc] focus:ring-[#6e57dc]"
+                  className="w-4 h-4 rounded accent-[#5b4fe9] focus:ring-[#5b4fe9] cursor-pointer"
                 />
+              </div>
+            </PrismCard>
+
+            {/* Inbound Pumble Channel Sync */}
+            <PrismCard className="p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="app-title-sm">Inbound Pumble Channel Sync</h3>
+                  <p className="text-[11px] text-[#70717a] mt-0.5">
+                    Poll an opted-in Pumble channel (e.g. #competitive-intel) via Pumble API Addon.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={inboundEnabled}
+                  onChange={(e) => setInboundEnabled(e.target.checked)}
+                  className="w-4 h-4 rounded accent-[#5b4fe9] cursor-pointer"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#17171b] mb-1.5">
+                    Pumble Channel ID
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 66a1b2c3d4e5f6..."
+                    value={pumbleChannelId}
+                    onChange={(e) => setPumbleChannelId(e.target.value)}
+                    className="app-search-input w-full max-w-none font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-bold text-[#17171b]">
+                      Pumble API Addon Key
+                    </label>
+                    {config?.pumble_api_key_configured && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Configured
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="password"
+                    placeholder={config?.pumble_api_key_configured ? "•••••••• (leave blank to keep)" : "Paste /api-keys generate token"}
+                    value={pumbleApiKey}
+                    onChange={(e) => setPumbleApiKey(e.target.value)}
+                    className="app-search-input w-full max-w-none font-mono text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <span className="text-xs text-[#64748b]">{syncMessage || ""}</span>
+                <PrismButton
+                  type="button"
+                  variant="light"
+                  size="sm"
+                  onClick={handleTestPumbleSync}
+                  disabled={syncingPumble}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingPumble ? "animate-spin" : ""}`} />
+                  <span>{syncingPumble ? "Syncing..." : "Test Sync Now"}</span>
+                </PrismButton>
               </div>
             </PrismCard>
 

@@ -100,7 +100,7 @@ export function createBatch2Proxy(apiPrefix: string) {
     };
 
     const contentType = req.headers.get("content-type");
-    if (contentType) {
+    if (contentType && !contentType.includes("multipart/form-data")) {
       headers["Content-Type"] = contentType;
     }
 

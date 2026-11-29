@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { MotionConfig, motion } from "framer-motion";
 import {
   LayoutGrid,
   FileText,
@@ -444,9 +445,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }}
     >
       <EvidenceContext.Provider value={{ openEvidence, closeEvidence }}>
-        <div className="prismiq-app-root min-h-screen flex flex-col antialiased text-[#17171b]">
+        <MotionConfig reducedMotion="user">
+        <div className="prismiq-app-root min-h-screen flex flex-col antialiased text-[#0f172a]">
+          {/* Full-Bleed Luminous Lavender Orbital Backdrop (spans 100% viewport behind sidebar + content) */}
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 -z-10 pointer-events-none overflow-hidden bg-[#eef0ff]"
+          >
+            <motion.img
+              src="/images/prismiq-orbital-backdrop.jpg"
+              alt=""
+              initial={{ scale: 1 }}
+              animate={{ scale: [1, 1.03, 1] }}
+              transition={{ duration: 24, repeat: Infinity, ease: "easeInOut" }}
+              className="w-full h-full object-cover object-center opacity-95 select-none"
+            />
+            <div className="absolute inset-0 bg-gradient-to-br from-white/25 via-transparent to-indigo-200/20" />
+          </div>
+
           {/* Top Context Header Bar */}
-          <header className="sticky top-0 z-30 h-16 border-b border-[rgba(20,20,30,0.08)] bg-white/95 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between">
+          <header className="sticky top-0 z-30 h-16 border-b border-white/60 bg-white/55 backdrop-blur-xl px-4 sm:px-6 flex items-center justify-between shadow-[0_2px_16px_rgba(79,70,229,0.04)]">
             <div className="flex items-center gap-3 sm:gap-6">
               {/* Mobile menu trigger */}
               <button
@@ -575,22 +593,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
 
-              {/* Sweep Trigger Button - hidden on Overview page per refinement requirements */}
-              {pathname !== "/app/overview" && pathname !== "/app" && (
-                <button
-                  type="button"
-                  onClick={triggerSweep}
-                  disabled={isSweeping || pipeline?.is_active}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[rgba(20,20,30,0.08)] bg-white hover:bg-zinc-50 text-xs font-bold text-[#17171b] shadow-xs disabled:opacity-50"
-                >
-                  {isSweeping || pipeline?.is_active ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#6e57dc]" />
-                  ) : (
-                    <Play className="w-3.5 h-3.5 text-[#6e57dc]" />
-                  )}
-                  <span>Sweep</span>
-                </button>
-              )}
+              {/* Sweep Trigger Button */}
+              <button
+                type="button"
+                onClick={triggerSweep}
+                disabled={isSweeping || pipeline?.is_active}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-white/70 bg-white/80 hover:bg-white text-xs font-bold text-[#0f172a] shadow-xs backdrop-blur-md transition-all disabled:opacity-50 cursor-pointer"
+              >
+                {isSweeping || pipeline?.is_active ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5b4fe9]" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 text-[#5b4fe9]" />
+                )}
+                <span>Sweep</span>
+              </button>
 
               {/* User Avatar / Logout */}
               <div className="flex items-center gap-2">
@@ -619,7 +635,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <aside
               ref={sidebarRef}
               style={{ top: "min(4rem, calc(100dvh - var(--app-sidebar-height, 0px)))" }}
-              className="sticky hidden md:flex self-start flex-col w-64 border-r border-[rgba(20,20,30,0.08)] bg-white/70 backdrop-blur-md p-4 shrink-0"
+              className="sticky hidden md:flex self-start flex-col w-64 border-r border-white/60 bg-white/52 backdrop-blur-xl p-4 shrink-0"
             >
               <nav className="space-y-6">
                 {NAV_SECTIONS.map((section) => (
@@ -634,19 +650,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                           pathname === item.href ||
                           (item.href !== "/app" && pathname.startsWith(item.href));
                         return (
-                          <li key={item.name}>
+                          <li key={item.name} className="relative">
                             <Link
                               href={item.href}
-                              className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all ${isActive
-                                ? "bg-purple-50 text-[#6e57dc] font-bold shadow-xs border border-purple-100/60"
-                                : "text-[#595a63] hover:text-[#17171b] hover:bg-zinc-100/70"
+                              className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${isActive
+                                ? "text-[#5b4fe9] font-bold"
+                                : "text-[#475569] hover:text-[#0f172a] hover:bg-white/60"
                                 }`}
                             >
+                              {isActive && (
+                                <motion.span
+                                  layoutId="prismiq-nav-pill"
+                                  transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                                  className="absolute inset-0 rounded-xl bg-indigo-50/90 border border-indigo-200/60 shadow-xs -z-10"
+                                />
+                              )}
                               <Icon
-                                className={`w-4 h-4 ${isActive ? "text-[#6e57dc]" : "text-[#9ca3af]"
+                                className={`w-4 h-4 relative z-10 ${isActive ? "text-[#5b4fe9]" : "text-[#64748b]"
                                   }`}
                               />
-                              <span>{item.name}</span>
+                              <span className="relative z-10">{item.name}</span>
                             </Link>
                           </li>
                         );
@@ -759,6 +782,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             data={drawerData}
           />
         </div>
+        </MotionConfig>
       </EvidenceContext.Provider>
     </WorkspaceContext.Provider>
   );

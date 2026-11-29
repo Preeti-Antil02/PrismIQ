@@ -674,10 +674,16 @@ export interface ResearchTopic {
 export interface DeliveryConfig {
   id?: string;
   tenant_id: string;
+  channel_type?: "pumble" | "slack" | "generic_webhook" | string;
+  webhook_url?: string;
+  channel_name?: string;
   slack_webhook_url: string;
   slack_channel: string;
   delivery_cadence: string;
   is_enabled: boolean;
+  pumble_channel_id?: string | null;
+  pumble_api_key_configured?: boolean;
+  inbound_enabled?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -979,13 +985,21 @@ export async function confirmCompetitors(targetCompany: string, competitors: str
 }
 
 function normalizeDeliveryConfig(raw: any, tenantId?: string): DeliveryConfig {
+  const effectiveUrl = raw?.webhook_url || raw?.slack_webhook_url || "";
+  const chanName = raw?.channel_name ?? raw?.slack_channel ?? "#competitive-intelligence";
   return {
     id: raw?.id,
     tenant_id: raw?.tenant_id || tenantId || DEFAULT_TENANT_ID,
-    slack_webhook_url: raw?.slack_webhook_url || "",
-    slack_channel: raw?.slack_channel ?? raw?.channel_name ?? "#competitive-intelligence",
+    channel_type: raw?.channel_type || "pumble",
+    webhook_url: effectiveUrl,
+    channel_name: chanName,
+    slack_webhook_url: effectiveUrl,
+    slack_channel: chanName,
     delivery_cadence: raw?.delivery_cadence || "daily",
     is_enabled: Boolean(raw?.is_enabled ?? raw?.is_active ?? false),
+    pumble_channel_id: raw?.pumble_channel_id ?? null,
+    pumble_api_key_configured: Boolean(raw?.pumble_api_key_configured),
+    inbound_enabled: Boolean(raw?.inbound_enabled),
     created_at: raw?.created_at,
     updated_at: raw?.updated_at,
   };
@@ -1012,10 +1026,15 @@ export async function fetchDeliveryConfig(tenantId?: string): Promise<DeliveryCo
 
 export async function saveDeliveryConfig(
   payload: {
-    slack_webhook_url: string;
+    webhook_url?: string;
+    slack_webhook_url?: string;
+    channel_type?: string;
     channel_name?: string;
     is_active?: boolean;
     delivery_cadence?: string;
+    pumble_channel_id?: string | null;
+    pumble_api_key?: string | null;
+    inbound_enabled?: boolean;
   },
   tenantId?: string
 ): Promise<DeliveryConfig> {
@@ -2838,6 +2857,214 @@ export async function generateIntelligenceDeepAnalysis(
   }
   return res.json();
 }
+
+// ============================================================================
+// Multi-Source Intelligence Hub APIs (Phases 3-6)
+// ============================================================================
+
+export interface CrmCompetitorMetrics {
+  competitor_name: string;
+  total_deals: number;
+  won_deals: number;
+  lost_deals: number;
+  open_deals: number;
+  decided_deals: number;
+  win_rate: number | null;
+  loss_rate: number | null;
+  won_arr: number;
+  lost_arr: number;
+  open_pipeline_at_risk: number;
+  top_loss_reasons: Array<{ category: string; count: number; lost_arr: number }>;
+}
+
+export interface CrmWinLossSummary {
+  tenant_id: string;
+  total_deals: number;
+  decided_deals: number;
+  overall_win_rate: number | null;
+  total_won_arr: number;
+  total_lost_arr: number;
+  total_open_pipeline_at_risk: number;
+  unattributed_deals_count: number;
+  competitors: CrmCompetitorMetrics[];
+}
+
+export interface IngestionJob {
+  id: string;
+  job_type: string;
+  status: "queued" | "processing" | "completed" | "partial_failed" | "failed" | string;
+  total_rows: number;
+  processed_rows: number;
+  duplicate_rows: number;
+  failed_rows: number;
+  error_summary?: string[];
+}
+
+export interface TriangulatedSignal {
+  aspect: string;
+  conviction: "High" | "Medium" | "Low" | string;
+  sources_present: string[];
+  source_family_count: number;
+  external_count: number;
+  field_count: number;
+  review_count: number;
+  crm_lost_count: number;
+  crm_lost_arr: number;
+  sample_quotes: Array<{ source: string; text: string }>;
+  summary: string;
+}
+
+export interface TriangulationPayload {
+  tenant_id: string;
+  competitor_name: string;
+  revenue_at_risk: number;
+  crm_metrics: CrmCompetitorMetrics;
+  source_counts: {
+    external_signals: number;
+    field_intel: number;
+    customer_reviews: number;
+    feedback_themes: number;
+    crm_deals: number;
+  };
+  high_conviction_count: number;
+  triangulated_signals: TriangulatedSignal[];
+}
+
+function _apiPath(path: string): string {
+  return typeof window !== "undefined" ? path : `${API_BASE_URL}${path}`;
+}
+
+export async function fetchCrmWinLossSummary(tenantId?: string): Promise<CrmWinLossSummary> {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const res = await fetch(_apiPath(`/api/crm/win-loss/summary${qs}`), {
+    headers: getTenantHeaders(tenantId, false),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Failed to fetch CRM summary (${res.status})`);
+  return res.json();
+}
+
+export async function importCrmDealsCsv(
+  file: File,
+  tenantId?: string
+): Promise<{ status: string; job_id: string; total_rows: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("crm_provider", "csv");
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const headers = getTenantHeaders(tenantId, false);
+  const res = await fetch(_apiPath(`/api/crm/deals/import${qs}`), {
+    method: "POST",
+    headers,
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => "");
+    throw new Error(`Failed to import CRM CSV (${res.status}): ${err}`);
+  }
+  return res.json();
+}
+
+export async function fetchIngestionJob(
+  jobId: string,
+  tenantId?: string
+): Promise<{ job: IngestionJob }> {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const res = await fetch(_apiPath(`/api/ingest/jobs/${encodeURIComponent(jobId)}${qs}`), {
+    headers: getTenantHeaders(tenantId, false),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Failed to fetch ingestion job (${res.status})`);
+  return res.json();
+}
+
+export async function submitFieldIntel(
+  payload: {
+    text: string;
+    competitor_name?: string;
+    customer_segment?: string;
+    deal_context?: string;
+  },
+  tenantId?: string
+): Promise<any> {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const res = await fetch(_apiPath(`/api/ingest/field-intel${qs}`), {
+    method: "POST",
+    headers: getTenantHeaders(tenantId),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => "");
+    throw new Error(`Failed to log field intel (${res.status}): ${err}`);
+  }
+  return res.json();
+}
+
+export async function triggerPumbleSync(tenantId?: string): Promise<any> {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const res = await fetch(_apiPath(`/api/ingest/pumble/sync${qs}`), {
+    method: "POST",
+    headers: getTenantHeaders(tenantId),
+    body: JSON.stringify({ limit: 50 }),
+  });
+  if (!res.ok) throw new Error(`Failed to sync Pumble (${res.status})`);
+  return res.json();
+}
+
+export async function uploadReviewCsv(
+  file: File,
+  companyName?: string,
+  tenantId?: string
+): Promise<{ status: string; job_id?: string; parsed_records_count: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("source_type", "customer_review");
+  form.append("async_mode", "true");
+  if (companyName) form.append("company_name", companyName);
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const res = await fetch(_apiPath(`/api/ingest/upload${qs}`), {
+    method: "POST",
+    headers: getTenantHeaders(tenantId, false),
+    body: form,
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => "");
+    throw new Error(`Failed to upload review CSV (${res.status}): ${err}`);
+  }
+  return res.json();
+}
+
+export async function triggerReviewCollection(
+  tenantId?: string,
+  competitors?: string[],
+  sync: boolean = true
+): Promise<any> {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const res = await fetch(_apiPath(`/api/reviews/collect${qs}`), {
+    method: "POST",
+    headers: getTenantHeaders(tenantId),
+    body: JSON.stringify({ competitors: competitors || null, sources: ["reddit", "tavily"], sync }),
+  });
+  if (!res.ok) throw new Error(`Failed to collect reviews (${res.status})`);
+  return res.json();
+}
+
+export async function fetchCompetitorTriangulation(
+  competitor: string,
+  tenantId?: string
+): Promise<TriangulationPayload> {
+  const qs = tenantId ? `?tenant_id=${encodeURIComponent(tenantId)}` : "";
+  const res = await fetch(
+    _apiPath(`/api/intelligence/triangulation/${encodeURIComponent(competitor)}${qs}`),
+    {
+      headers: getTenantHeaders(tenantId, false),
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) throw new Error(`Failed to fetch triangulation (${res.status})`);
+  return res.json();
+}
+
 
 
 
