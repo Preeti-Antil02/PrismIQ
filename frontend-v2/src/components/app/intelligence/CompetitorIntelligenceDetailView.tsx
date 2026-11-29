@@ -38,7 +38,11 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useWorkspace, useAppEvidence } from "../AppShell";
-import { fetchIntelligenceDetail, type IntelligenceDetailPayload } from "@/lib/api";
+import {
+  fetchIntelligenceDetail,
+  generateIntelligenceDeepAnalysis,
+  type IntelligenceDetailPayload,
+} from "@/lib/api";
 import type { EvidenceItem } from "../PrismPrimitives";
 
 // ============================================================================
@@ -283,6 +287,8 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
   const [data, setData] = React.useState<IntelligenceDetailPayload | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [generatingAnalysis, setGeneratingAnalysis] = React.useState(false);
+  const [analysisError, setAnalysisError] = React.useState<string | null>(null);
 
   // Expandable sections & modals
   const [productExpanded, setProductExpanded] = React.useState(false);
@@ -306,6 +312,21 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
       ...prev,
       [num]: !prev[num],
     }));
+  };
+
+  const handleGenerateDeepAnalysis = async () => {
+    setGeneratingAnalysis(true);
+    setAnalysisError(null);
+    try {
+      const updated = await generateIntelligenceDeepAnalysis(detailId, targetCompany, tenantId);
+      setData(updated);
+      setToastMessage("Deep strategic analysis generated and cached.");
+      setTimeout(() => setToastMessage(null), 3500);
+    } catch (err: any) {
+      setAnalysisError(err?.message || "Failed to generate strategic analysis.");
+    } finally {
+      setGeneratingAnalysis(false);
+    }
   };
 
   // Tactical Next Step execution modal state
@@ -457,13 +478,16 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
     Boolean(data.what_happened.banner_image_url) &&
     !data.what_happened.banner_image_url?.includes("unsplash.com/photo-1586528116311-ad8dd3c8310d");
 
-  // Multi-product tags
-  const exposedProducts = data.exposed_target_products && data.exposed_target_products.length > 0
-    ? data.exposed_target_products
-    : [data.what_happened.exposed_target_product || `${data.target_company} Core Platform`];
+  // Multi-product tags (only populated when real/LLM data exists)
+  const exposedProducts = (data.exposed_target_products || []).filter(Boolean);
+  const hasDeepAnalysis = Boolean(
+    data.has_deep_analysis ??
+      (Boolean(data.why_it_matters?.strategic_matrix) &&
+        (data.who_is_affected?.departments?.length ?? 0) > 0)
+  );
 
   return (
-    <div className="space-y-6 pb-12 max-w-[1400px] mx-auto text-[#18181b]">
+    <div className="space-y-3.5 pb-6 max-w-[1440px] mx-auto text-[#18181b]">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-20 right-8 z-50 bg-[#181829] text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 border border-purple-500/40 animate-in fade-in slide-in-from-top-4 duration-200">
@@ -476,232 +500,220 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
       )}
 
       {/* Top Navigation Row */}
-      <div className="flex items-center justify-between pt-1">
+      <div className="flex items-center justify-between">
         <Link
           href="/app/overview"
-          className="inline-flex items-center gap-2 text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition-colors"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-600 hover:text-zinc-900 transition-colors"
         >
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-3.5 h-3.5" />
           Back to Overview
         </Link>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <button
             onClick={handleShare}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-700 text-xs font-semibold rounded-xl shadow-2xs transition-colors cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5" />
             Share Report
           </button>
-          <button className="p-2 bg-white hover:bg-zinc-50 border border-zinc-200 text-zinc-600 rounded-xl shadow-xs">
-            <MoreHorizontal className="w-4 h-4" />
-          </button>
         </div>
       </div>
 
-      {/* Critical Counter-Window Active Alert Strip */}
-      {data.critical_counter_window?.active !== false && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3.5 bg-gradient-to-r from-rose-950 via-rose-900 to-zinc-950 border border-rose-500/40 rounded-3xl shadow-md text-xs font-semibold text-rose-200">
-          <div className="flex items-center gap-3">
-            <span className="relative flex h-3 w-3">
+      {/* Critical Counter-Window Active Alert Strip (only when deep analysis active) */}
+      {hasDeepAnalysis && data.critical_counter_window?.active && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-2 bg-gradient-to-r from-rose-950 via-rose-900 to-zinc-950 border border-rose-500/40 rounded-2xl shadow-sm text-xs font-semibold text-rose-200">
+          <div className="flex items-center gap-2.5">
+            <span className="relative flex h-2.5 w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500"></span>
+              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500"></span>
             </span>
             <span className="font-black uppercase tracking-wider text-rose-300">
-              ⚡ CRITICAL COUNTER-WINDOW ACTIVE
+              CRITICAL COUNTER-WINDOW ACTIVE
             </span>
             <span className="text-zinc-500 hidden sm:inline">|</span>
             <span className="text-zinc-100 font-medium">
-              ⏱ Window: {data.critical_counter_window?.window_text || data.urgency_and_time_horizon.cycle_review_due || "Cycle Review Due"}
+              {data.critical_counter_window?.window_text || data.urgency_and_time_horizon.cycle_review_due || "Cycle Review Due"}
             </span>
           </div>
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            <span className="text-[11px] font-bold text-rose-300 bg-rose-950/80 px-3 py-1 rounded-full border border-rose-700/60 shadow-xs">
-              Priority: {data.urgency_badge}
-            </span>
-          </div>
+          <span className="text-[11px] font-bold text-rose-300 bg-rose-950/80 px-2.5 py-0.5 rounded-full border border-rose-700/60">
+            Priority: {data.urgency_badge}
+          </span>
         </div>
       )}
 
-      {/* Competitor Header Card */}
-      <div className="bg-white rounded-3xl p-6 sm:p-7 border border-zinc-200/80 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex items-start sm:items-center gap-5">
-          <div className="w-24 h-16 sm:w-28 sm:h-18 rounded-2xl bg-white border border-zinc-150 shadow-xs flex items-center justify-center p-3 shrink-0">
+      {/* Competitor Header Card (Compact Overview Density) */}
+      <div className="bg-white rounded-2xl p-4 border border-zinc-200/80 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5">
+          <div className="w-12 h-12 rounded-xl bg-zinc-50 border border-zinc-200/80 flex items-center justify-center p-2 shrink-0">
             <CompetitorLogoRender name={displayCompetitorName} className="w-full h-full object-contain" />
           </div>
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-zinc-950">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-extrabold tracking-tight text-zinc-950">
                 {displayCompetitorName}
               </h1>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-rose-50 text-rose-700 text-xs font-bold rounded-full border border-rose-200/80">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-rose-50 text-rose-700 text-[11px] font-bold rounded-full border border-rose-200/80">
                 <Zap className="w-3 h-3 fill-rose-600" />
                 {data.urgency_badge}
               </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-amber-50 text-amber-800 text-xs font-bold rounded-full border border-amber-200/80">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-amber-50 text-amber-800 text-[11px] font-bold rounded-full border border-amber-200/80">
                 <ShieldAlert className="w-3 h-3 text-amber-600" />
                 {data.threat_badge}
               </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-purple-50 text-purple-700 text-xs font-bold rounded-full border border-purple-200/80">
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-purple-700 text-[11px] font-bold rounded-full border border-purple-200/80">
                 <BarChart3 className="w-3 h-3 text-purple-600" />
                 {data.confidence_badge}
               </span>
             </div>
-            <p className="text-xs sm:text-sm font-medium text-zinc-500">
+            <p className="text-xs font-medium text-zinc-500">
               {data.subtitle}
             </p>
           </div>
         </div>
 
-        {/* Multi-Product Exposed Badges Row */}
-        <div className="flex flex-col items-start md:items-end gap-1.5 pt-2 md:pt-0">
-          <span className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400">
-            Exposed Target Products
-          </span>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {exposedProducts.map((prod, idx) => (
-              <button
-                key={idx}
-                onClick={() => setSelectedProductTag(selectedProductTag === prod ? null : prod)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  selectedProductTag === prod
-                    ? "bg-purple-600 text-white shadow-xs"
-                    : "bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200/80"
-                }`}
-              >
-                <Box className="w-3 h-3 text-purple-600 shrink-0" />
-                <span>{prod}</span>
-              </button>
-            ))}
+        {/* Multi-Product Exposed Badges Row (only when real exposed products exist) */}
+        {exposedProducts.length > 0 && (
+          <div className="flex flex-col items-start md:items-end gap-1">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-zinc-400">
+              Exposed Target Products
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {exposedProducts.map((prod, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => setSelectedProductTag(selectedProductTag === prod ? null : prod)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                    selectedProductTag === prod
+                      ? "bg-purple-600 text-white shadow-xs"
+                      : "bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200/80"
+                  }`}
+                >
+                  <Box className="w-3 h-3 text-purple-600 shrink-0" />
+                  <span>{prod}</span>
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Main 2-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
         {/* ================================================================== */}
         {/* LEFT COLUMN: Section 1, Section 2, Section 3                        */}
         {/* ================================================================== */}
-        <div className="lg:col-span-7 space-y-6">
+        <div className="lg:col-span-7 space-y-3.5">
           {/* 1. What Happened */}
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-zinc-200/80 shadow-xs space-y-5">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-6 h-6 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs">
                   1
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-zinc-900 leading-tight">What Happened</h2>
-                  <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-                    Factual Grounded Inflection
+                  <h2 className="text-sm font-bold text-zinc-900 leading-tight">What Happened</h2>
+                  <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
+                    Factual Grounded Inflection &bull; {data.what_happened.event_category || "Market Signal"}
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
                 <Calendar className="w-3.5 h-3.5 text-zinc-400" />
                 <span>Published: {data.what_happened.published_date}</span>
               </div>
             </div>
 
-            {/* Banner: Stylized Executive SVG or Authentic Image (Zero hardcoded Amazon stock photo for others) */}
-            {hasAuthenticImage ? (
-              <div className="relative w-full h-44 sm:h-52 rounded-2xl overflow-hidden border border-zinc-200 bg-zinc-900 group shadow-xs">
-                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-transparent z-10" />
+            {hasAuthenticImage && (
+              <div className="relative w-full h-36 rounded-xl overflow-hidden border border-zinc-200 bg-zinc-900">
                 <img
                   src={data.what_happened.banner_image_url}
                   alt={data.what_happened.banner_label || `${displayCompetitorName} Grounded Inflection`}
-                  className="w-full h-full object-cover object-center group-hover:scale-102 transition-transform duration-500"
+                  className="w-full h-full object-cover object-center"
                 />
-                <div className="absolute top-4 left-4 z-20 bg-black/60 backdrop-blur-md px-3 py-1 rounded-lg border border-white/20">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-amber-400">
-                    {data.what_happened.event_category || "Confirmed Strategic Inflection"}
-                  </span>
-                </div>
-                <div className="absolute bottom-4 left-4 z-20 flex items-center gap-2">
-                  <div className="w-7 h-7 rounded-lg bg-white/90 p-1 flex items-center justify-center">
-                    <CompetitorLogoRender name={displayCompetitorName} className="w-full h-full" />
-                  </div>
-                  <span className="text-xs font-bold text-white tracking-wide">
-                    {data.what_happened.banner_label || `${displayCompetitorName} Strategic Announcement`}
-                  </span>
-                </div>
               </div>
-            ) : (
-              <ExecutiveEventBanner
-                competitorName={displayCompetitorName}
-                eventCategory={data.what_happened.event_category}
-                bannerLabel={data.what_happened.banner_label}
-                publishedDate={data.what_happened.published_date}
-              />
             )}
 
-            {/* Headline and Paragraph */}
-            <div className="space-y-3 pt-1">
-              <h3 className="text-base sm:text-lg font-extrabold text-zinc-900 leading-snug">
+            {/* Headline and Distinct Summary */}
+            <div className="space-y-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-zinc-900 leading-snug">
                 {data.what_happened.headline}
               </h3>
-              <p className="text-xs sm:text-sm text-zinc-600 leading-relaxed font-normal">
-                {data.what_happened.paragraph}
-              </p>
-            </div>
-
-            {/* Exposed Target Products Expandable Pill */}
-            <div className="pt-1">
-              <button
-                onClick={() => setProductExpanded(!productExpanded)}
-                className="w-full sm:w-auto inline-flex items-center justify-between gap-3 px-4 py-2.5 bg-purple-50/80 hover:bg-purple-100/80 border border-purple-200/80 rounded-2xl text-xs font-semibold text-purple-900 transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-purple-600 font-bold">Exposed Target Products:</span>
-                  <span className="font-extrabold">{exposedProducts.join(", ")}</span>
-                </div>
-                {productExpanded ? (
-                  <ChevronUp className="w-3.5 h-3.5 text-purple-600 shrink-0 ml-2" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5 text-purple-600 shrink-0 ml-2" />
-                )}
-              </button>
-
-              {(productExpanded || selectedProductTag) && (
-                <div className="mt-3 p-4 bg-purple-50/50 rounded-2xl border border-purple-150 text-xs text-purple-950 space-y-2 animate-in fade-in duration-150">
-                  <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-purple-900">
-                      {selectedProductTag ? `Focus: ${selectedProductTag}` : "Direct Category Exposure Analysis"}
-                    </span>
-                    {selectedProductTag && (
-                      <button
-                        onClick={() => setSelectedProductTag(null)}
-                        className="text-[10px] text-purple-700 underline font-semibold"
-                      >
-                        Reset Tag
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-zinc-600 leading-relaxed">
-                    {data.what_happened.exposed_product_analysis ||
-                      `Direct Category Exposure Analysis: This competitor's initiative directly challenges ${data.target_company}'s product moat, customer acquisition funnels, and supply chain margins.`}
-                  </p>
-                </div>
+              {data.what_happened.paragraph &&
+                data.what_happened.paragraph.trim().toLowerCase() !== data.what_happened.headline.trim().toLowerCase() && (
+                <p className="text-xs text-zinc-600 leading-relaxed">
+                  {data.what_happened.paragraph}
+                </p>
               )}
             </div>
+
+            {/* Compact Impact Summary when available without full 6-dim matrix */}
+            {!hasDeepAnalysis && data.why_it_matters?.key_impact && (
+              <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200/70 text-xs text-purple-950 leading-relaxed">
+                <span className="font-bold text-purple-800 block mb-0.5">Observed Impact on {data.target_company}:</span>
+                {data.why_it_matters.key_impact}
+              </div>
+            )}
+
+            {/* Exposed Target Products Expandable Pill (only when real products exist) */}
+            {exposedProducts.length > 0 && (
+              <div>
+                <button
+                  onClick={() => setProductExpanded(!productExpanded)}
+                  className="w-full sm:w-auto inline-flex items-center justify-between gap-2 px-3 py-1.5 bg-purple-50/80 hover:bg-purple-100/80 border border-purple-200/80 rounded-xl text-xs font-semibold text-purple-900 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-purple-600 font-bold">Exposed Target Products:</span>
+                    <span className="font-extrabold">{exposedProducts.join(", ")}</span>
+                  </div>
+                  {productExpanded ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+                  )}
+                </button>
+
+                {(productExpanded || selectedProductTag) && data.what_happened.exposed_product_analysis && (
+                  <div className="mt-2 p-3 bg-purple-50/50 rounded-xl border border-purple-150 text-xs text-purple-950 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-extrabold text-purple-900">
+                        {selectedProductTag ? `Focus: ${selectedProductTag}` : "Category Exposure Analysis"}
+                      </span>
+                      {selectedProductTag && (
+                        <button
+                          onClick={() => setSelectedProductTag(null)}
+                          className="text-[10px] text-purple-700 underline font-semibold"
+                        >
+                          Reset Tag
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-zinc-600 leading-relaxed">
+                      {data.what_happened.exposed_product_analysis}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* 2. Why It Matters */}
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-zinc-200/80 shadow-xs space-y-5">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
+          {/* 2. Why It Matters (only rendered when deep analysis exists) */}
+          {hasDeepAnalysis && (
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-6 h-6 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs">
                   2
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-zinc-900 leading-tight">Why It Matters</h2>
-                  <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                  <h2 className="text-sm font-bold text-zinc-900 leading-tight">Why It Matters</h2>
+                  <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
                     Independent Dyadic Assessment
                   </p>
                 </div>
               </div>
               <button
                 onClick={() => setAnalysisModalOpen(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6e57dc] hover:text-[#5842be] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#6e57dc] hover:text-[#5842be] transition-colors cursor-pointer"
               >
                 View Deep Analysis
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -709,34 +721,33 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
             </div>
 
             {/* Key Impact Callout Highlight Pill */}
-            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-rose-50/90 to-amber-50/60 border border-rose-200/80 flex items-start gap-3.5 shadow-2xs">
-              <div className="w-6 h-6 rounded-full bg-rose-500 text-white flex items-center justify-center font-black text-xs shrink-0 mt-0.5 shadow-xs">
-                📉
-              </div>
-              <div className="space-y-1 flex-1">
-                <div className="text-xs font-extrabold uppercase tracking-wider text-rose-800">
-                  Key Strategic Callout
+            {(data.why_it_matters.callout_impact || data.why_it_matters.key_impact) && (
+              <div className="p-3.5 rounded-xl bg-gradient-to-r from-rose-50/90 to-amber-50/60 border border-rose-200/80 flex items-start gap-3">
+                <div className="space-y-0.5 flex-1">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-800">
+                    Key Strategic Callout
+                  </div>
+                  <p className="text-xs text-rose-950 font-semibold leading-relaxed">
+                    {data.why_it_matters.callout_impact || data.why_it_matters.key_impact}
+                  </p>
                 </div>
-                <p className="text-xs sm:text-sm text-rose-950 font-semibold leading-relaxed">
-                  {data.why_it_matters.callout_impact || data.why_it_matters.key_impact}
-                </p>
               </div>
-            </div>
+            )}
 
             {/* In-depth Strategic Assessment Narrative */}
             {data.why_it_matters.deep_assessment && (
-              <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-150 text-xs text-zinc-700 leading-relaxed font-normal">
+              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 text-xs text-zinc-700 leading-relaxed">
                 {data.why_it_matters.deep_assessment}
               </div>
             )}
 
             {/* Structured 6-Question Strategic Matrix Grid */}
-            <div className="space-y-2.5 pt-1">
-              <div className="flex items-center gap-2 text-xs font-bold text-zinc-600">
-                <Layers className="w-4 h-4 text-purple-600" />
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-600">
+                <Layers className="w-3.5 h-3.5 text-purple-600" />
                 <span>Structured 6-Question Strategic Matrix</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
                 <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
                   <div className="text-[10px] font-bold uppercase text-zinc-400">1. Affected Products</div>
                   <div className="text-xs font-bold text-zinc-900 mt-1">
@@ -776,9 +787,11 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               </div>
             </div>
           </div>
+          )}
 
-          {/* 3. Who Is Affected (Contextual Department Routing) */}
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-zinc-200/80 shadow-xs space-y-5">
+          {/* 3. Who Is Affected (only rendered when deep analysis departments exist) */}
+          {hasDeepAnalysis && (data.who_is_affected?.departments?.length ?? 0) > 0 && (
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
             <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
               <div className="flex items-center gap-3">
                 <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
@@ -857,16 +870,63 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               })}
             </div>
           </div>
+          )}
         </div>
 
         {/* ================================================================== */}
-        {/* RIGHT COLUMN: Section 4, Section 5, Section 6                       */}
+        {/* RIGHT COLUMN: On-Demand CTA (or Section 4 & 5) + Section 6          */}
         {/* ================================================================== */}
-        <div className="lg:col-span-5 space-y-6">
-          {/* 4. What Should We Do (Rich Counter-Action Playbook with Real Workflow State Buttons) */}
+        <div className="lg:col-span-5 space-y-3.5">
+          {!hasDeepAnalysis && (
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-indigo-200/90 shadow-2xs space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="text-sm font-extrabold text-zinc-900">
+                    On-Demand Strategic Analysis
+                  </h2>
+                  <p className="text-xs text-zinc-500 leading-relaxed">
+                    Generate a tailored 6-dimension strategic matrix, department routing, and counter-action playbook for{" "}
+                    <strong className="text-zinc-800">{data.target_company}</strong> vs{" "}
+                    <strong className="text-zinc-800">{displayCompetitorName}</strong>.
+                  </p>
+                </div>
+              </div>
+
+              {analysisError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
+                  {analysisError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={handleGenerateDeepAnalysis}
+                disabled={generatingAnalysis}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#6e57dc] hover:bg-[#5842be] disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-all cursor-pointer"
+              >
+                {generatingAnalysis ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Analyzing with LLM...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Generate Deep Strategic Analysis</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* 4. What Should We Do (only when deep analysis actions exist) */}
+          {hasDeepAnalysis && (data.what_should_we_do?.actions?.length ?? 0) > 0 && (
           <div
             id="section-playbook"
-            className="bg-[#181829] text-white rounded-3xl p-6 sm:p-7 shadow-xl space-y-5 border border-indigo-950"
+            className="bg-[#181829] text-white rounded-2xl p-4 sm:p-5 shadow-lg space-y-3.5 border border-indigo-950"
           >
             <div className="flex items-center justify-between border-b border-indigo-900/60 pb-4">
               <div className="flex items-center gap-3">
@@ -1065,9 +1125,11 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               </div>
             </div>
           </div>
+          )}
 
-          {/* 5. Urgency & Time Horizon */}
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-zinc-200/80 shadow-xs space-y-4">
+          {/* 5. Urgency & Time Horizon (only when deep analysis active) */}
+          {hasDeepAnalysis && (
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3">
             <div className="flex items-center gap-3 border-b border-zinc-100 pb-3">
               <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
                 5
@@ -1118,9 +1180,10 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               </div>
             </div>
           </div>
+          )}
 
           {/* 6. Verification & Confidence Guarantee (Inspect Dossier CTA) */}
-          <div className="bg-white rounded-3xl p-6 sm:p-7 border border-zinc-200/80 shadow-xs space-y-5">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
             <div className="flex items-center gap-3 border-b border-zinc-100 pb-3">
               <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
                 6

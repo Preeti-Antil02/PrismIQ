@@ -3372,7 +3372,11 @@ app.include_router(batch4_router)
 # ============================================================================
 # Executive Overview & Intelligence Detail Routes
 # ============================================================================
-from .overview_service import get_overview_intelligence, get_intelligence_detail
+from .overview_service import (
+    get_overview_intelligence,
+    get_intelligence_detail,
+    generate_intelligence_detail_on_demand,
+)
 
 @app.get("/api/overview")
 @app.get("/overview")
@@ -3404,6 +3408,26 @@ def api_get_intelligence_detail(
         return get_intelligence_detail(detail_id=detail_id, target_company=target_company, tenant_id=effective_tid)
     except Exception as e:
         logger.error(f"Error fetching intelligence detail for {detail_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/intelligence/{detail_id}/analyze")
+@app.post("/intelligence/{detail_id}/analyze")
+def api_analyze_intelligence_detail(
+    detail_id: str,
+    target_company: str = Query("Flipkart", description="Target company"),
+    tenant_id: Optional[str] = Query(None, description="Tenant ID"),
+    x_tenant_id: Optional[str] = Header(None, alias="x-tenant-id"),
+):
+    effective_tid = (tenant_id or x_tenant_id or "").strip() or None
+    try:
+        return generate_intelligence_detail_on_demand(
+            detail_id=detail_id,
+            target_company=target_company,
+            tenant_id=effective_tid,
+        )
+    except Exception as e:
+        logger.error(f"Error generating on-demand intelligence detail for {detail_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
 
 

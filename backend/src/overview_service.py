@@ -4,7 +4,7 @@ Grounded in authentic verified events, multi-factor confidence calculations,
 and tenant-isolated competitive intelligence.
 """
 
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import json
@@ -986,22 +986,59 @@ def get_overview_intelligence(
 # Phase 2: get_intelligence_detail
 # ---------------------------------------------------------------------------
 
-def get_intelligence_detail(
+def _detail_cache_path(tid: str) -> Path:
+    safe_tid = re.sub(r"[^a-zA-Z0-9_-]", "", tid or "default") or "default"
+    return storage._get_data_dir() / f"intelligence_detail_cache_{safe_tid}.json"
+
+
+def _load_detail_cache(tid: str) -> Dict[str, Any]:
+    path = _detail_cache_path(tid)
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def _save_detail_cache_entry(tid: str, keys: List[str], payload: Dict[str, Any]) -> None:
+    path = _detail_cache_path(tid)
+    cache = _load_detail_cache(tid)
+    for k in keys:
+        if k:
+            cache[k] = payload
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+    except Exception as e:
+        logger.warning(f"Failed to persist intelligence detail cache for {tid}: {e}")
+
+
+def _is_generic_fallback_record(record: Dict[str, Any]) -> bool:
+    """Detect whether synthesize_decision_support_record returned a generic empty template."""
+    sw = record.get("structured_why_it_matters") or {}
+    q5 = str(sw.get("q5_supporting_evidence_summary") or "")
+    rev = str(record.get("revenue_margin_exposure") or "")
+    adv = str(record.get("competitor_advantage") or "")
+    if "Zero corroborated inflection points" in q5:
+        return True
+    if adv == "None verified in current monitoring cycle":
+        return True
+    if rev == "Insufficient empirical financial data to confirm revenue loss" and not record.get("action_checklist"):
+        return True
+    return False
+
+
+def _resolve_intelligence_context(
     detail_id: str,
     target_company: str = "Flipkart",
     tenant_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Produce the complete 6-Dimension Strategic Intelligence Profile matching Reference Image 2 exactly.
-    Looks up real event data from DB by detail_id; falls back to synthesize_decision_support_record.
-    """
+) -> Tuple[str, str, Optional[Dict[str, Any]], str]:
+    """Resolve (tid, norm_id, event_row, comp_name) for an intelligence detail request."""
     tid = str(tenant_id).strip() if tenant_id else "00000000-0000-0000-0000-000000000000"
     norm_id = detail_id.strip().lower()
-    now = datetime.now(timezone.utc)
-
-    # -----------------------------------------------------------------------
-    # 1. Look up event in DB by event_id or company name slug, or fall back to flat storage
-    # -----------------------------------------------------------------------
     event_row: Optional[Dict[str, Any]] = None
     comp_name: Optional[str] = None
 
@@ -1009,7 +1046,6 @@ def get_intelligence_detail(
         with storage.get_readonly_cursor() as cur:
             desc = getattr(cur, "description", None)
             if desc:
-                # Try direct event_id match
                 cur.execute(
                     """
                     SELECT event_id, company_name, title, event_summary,
@@ -1027,7 +1063,6 @@ def get_intelligence_detail(
                     event_row = dict(zip(cols, row))
                     comp_name = event_row.get("company_name")
                 else:
-                    # Try matching by company name slug embedded in detail_id
                     slug_pattern = f"%{norm_id.replace('_', '%').replace('-', '%')}%"
                     cur.execute(
                         """
@@ -1050,7 +1085,6 @@ def get_intelligence_detail(
     except Exception as e:
         logger.warning(f"get_intelligence_detail: DB event lookup failed: {e}")
 
-    # Fallback to local flat storage (published_briefs, tenant files, data directory)
     if not event_row:
         try:
             candidates: List[Dict[str, Any]] = []
@@ -1074,11 +1108,19 @@ def get_intelligence_detail(
                     event_row = ev
                     comp_name = ev.get("company_name") or ev.get("competitor") or ev.get("company")
                     break
+            # Also match by competitor name slug if event_id wasn't matched directly
+            if not event_row:
+                clean_slug = re.sub(r"[^a-z0-9]", "", norm_id)
+                for ev in candidates:
+                    ev_comp = str(ev.get("company_name") or ev.get("competitor") or ev.get("company") or "")
+                    if ev_comp and re.sub(r"[^a-z0-9]", "", ev_comp.lower()) == clean_slug:
+                        event_row = ev
+                        comp_name = ev_comp
+                        break
         except Exception as e:
             logger.debug(f"get_intelligence_detail: flat storage lookup failed: {e}")
 
     if not event_row and not tid:
-        # Search all JSON files in published_briefs and data directories
         try:
             for pdir in [_backend_root / "published_briefs", _backend_root / "data"]:
                 if not pdir.exists():
@@ -1103,7 +1145,6 @@ def get_intelligence_detail(
         except Exception as e:
             logger.debug(f"get_intelligence_detail: file glob search failed: {e}")
 
-    # Derive company name from detail_id if not found in DB or map canonical alias
     if norm_id in CANONICAL_SLUG_MAP:
         comp_name = CANONICAL_SLUG_MAP[norm_id]
     elif not comp_name:
@@ -1113,7 +1154,6 @@ def get_intelligence_detail(
         elif not re.match(r"^[0-9a-f]{8,}$", slug_part):
             comp_name = slug_part.replace("_", " ").replace("-", " ").title()
 
-    # Safety Guard: Ensure comp_name is NEVER a raw hash or event ID like 'Evt 00962Bb...'
     is_hash_or_id = (
         not comp_name
         or comp_name.lower().startswith("evt_")
@@ -1123,39 +1163,70 @@ def get_intelligence_detail(
         or bool(re.match(r"^[0-9a-f]{8,}$", re.sub(r"^(evt_|ev_|\s)", "", comp_name.lower())))
     )
     if is_hash_or_id:
-        # 1. Try extracting competitor name from event title/summary using tenant's tracked rivals + common rivals
         title_text = f"{event_row.get('title', '')} {event_row.get('event_summary', '')}" if event_row else ""
         known_rivals = get_target_competitors(target_company, tenant_id)
         search_names = list(dict.fromkeys(known_rivals + [
             "Meesho", "Flipkart", "Amazon", "Reliance", "Tata", "Zepto", "Blinkit", "Zomato", "Swiggy",
             "Vercel", "Netlify", "Cloudflare", "Supabase", "OpenAI", "Anthropic", "Google", "Microsoft",
-            "Salesforce", "HubSpot", "Shopify", "Walmart",
+            "Salesforce", "HubSpot", "Shopify", "Walmart", "Apple",
         ]))
         for known in search_names:
             if known and re.search(rf"\b{re.escape(known)}\b", title_text, re.IGNORECASE):
                 comp_name = known
                 break
         else:
-            # 2. Derive competitor from target company dyad
             comp_name = known_rivals[0] if known_rivals else "Key Competitor"
 
-    # Canonical mapping
     if comp_name:
         comp_key = comp_name.lower().strip()
         if comp_key in CANONICAL_SLUG_MAP:
             comp_name = CANONICAL_SLUG_MAP[comp_key]
 
-    # -----------------------------------------------------------------------
-    # 2. Synthesize decision support record
-    # -----------------------------------------------------------------------
-    record = synthesize_decision_support_record(target_company, comp_name)
+    return tid, norm_id, event_row, comp_name or "Key Competitor"
+
+
+def get_intelligence_detail(
+    detail_id: str,
+    target_company: str = "Flipkart",
+    tenant_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Produce the Intelligence Detail profile for a competitor/event.
+    Prioritizes cached on-demand LLM deep analysis and curated records;
+    never emits generic boilerplate templates or empty placeholder claims when unanalyzed.
+    """
+    now = datetime.now(timezone.utc)
+    tid, norm_id, event_row, comp_name = _resolve_intelligence_context(
+        detail_id=detail_id,
+        target_company=target_company,
+        tenant_id=tenant_id,
+    )
+
+    # Check tenant-scoped on-demand LLM cache first
+    detail_cache = _load_detail_cache(tid)
+    comp_slug = _slug(comp_name)
+    llm_cached = detail_cache.get(norm_id) or detail_cache.get(comp_slug)
+
+    # Curated / fallback record check
+    record = llm_cached if llm_cached else synthesize_decision_support_record(target_company, comp_name)
+    is_generic_fallback = False if llm_cached else _is_generic_fallback_record(record)
+    has_deep_analysis = not is_generic_fallback
 
     # -----------------------------------------------------------------------
-    # 3. Build fields from real event data + record
+    # 3. Build fields from real event data + record (no duplicate headline/paragraph)
     # -----------------------------------------------------------------------
     if event_row:
-        ev_headline = event_row.get("title") or record.get("headline") or record.get("what_happened") or f"{comp_name} announced strategic expansion."
-        ev_paragraph_raw = event_row.get("event_summary") or record.get("what_happened") or record.get("why_it_matters") or ""
+        ev_headline = event_row.get("title") or record.get("headline") or f"{comp_name} Strategic Activity"
+        ev_paragraph_raw = (
+            event_row.get("event_summary")
+            or event_row.get("raw_excerpt")
+            or (record.get("what_happened") if has_deep_analysis else "")
+            or ""
+        )
+        if ev_paragraph_raw.strip().lower() == ev_headline.strip().lower():
+            ev_paragraph_raw = str(event_row.get("raw_excerpt") or "").strip()
+            if ev_paragraph_raw.lower() == ev_headline.strip().lower():
+                ev_paragraph_raw = ""
         ev_paragraph = ev_paragraph_raw[:300] + ("..." if len(ev_paragraph_raw) > 300 else "")
         pub_date_raw = event_row.get("published_at") or event_row.get("published_timestamp") or ""
         try:
@@ -1163,138 +1234,129 @@ def get_intelligence_detail(
             published_date = dt_pub.strftime("%b %d, %Y")
         except Exception:
             published_date = now.strftime("%b %d, %Y")
-        banner_image_url = None
-        banner_label = None
     else:
-        ev_headline = record.get("headline") or record.get("what_happened") or f"{comp_name} announced strategic operational expansion."
-        ev_paragraph_raw = record.get("what_happened") or record.get("why_it_matters") or ""
+        ev_headline = record.get("headline") or f"{comp_name} Intelligence Profile"
+        ev_paragraph_raw = (record.get("what_happened") if has_deep_analysis else "") or ""
+        if ev_paragraph_raw.strip().lower() == ev_headline.strip().lower():
+            ev_paragraph_raw = ""
         ev_paragraph = ev_paragraph_raw[:300] + ("..." if len(ev_paragraph_raw) > 300 else "")
         published_date = now.strftime("%b %d, %Y")
-        banner_image_url = None
-        banner_label = None
+
+    banner_image_url = None
+    banner_label = None
 
     # -----------------------------------------------------------------------
-    # 4. Exposed target product from workspace config & multi-product exposure
+    # 4. Exposed products & Why It Matters (only populated when real/LLM data exists)
     # -----------------------------------------------------------------------
-    exposed_target_product = (
-        record.get("affected_products") or [f"{target_company} Core Platform"]
-    )
-    if isinstance(exposed_target_product, list):
-        exposed_target_product = exposed_target_product[0] if exposed_target_product else f"{target_company} Core Platform"
-
     raw_prods = record.get("affected_products") or []
-    if isinstance(raw_prods, list) and len(raw_prods) >= 2:
-        exposed_target_products = [str(p) for p in raw_prods]
+    if has_deep_analysis and isinstance(raw_prods, list) and raw_prods:
+        exposed_target_products = [str(p) for p in raw_prods[:4]]
+        exposed_target_product = exposed_target_products[0]
     else:
-        exposed_target_products = [
-            exposed_target_product,
-            f"{target_company} Platform Operations",
-            f"{target_company} Enterprise Services"
-        ]
+        exposed_target_products = []
+        exposed_target_product = ""
 
     exposed_product_analysis = (
-        record.get("exposed_product_analysis")
-        or f"Direct Category Exposure Analysis: This competitor's development directly impacts {target_company}'s core product and customer segments across primary business units."
+        record.get("exposed_product_analysis") if has_deep_analysis else ""
+    ) or ""
+    event_category = (
+        (event_row.get("source") if event_row else None)
+        or record.get("dimension")
+        or record.get("impact_category")
+        or "Market Intelligence"
     )
 
-    event_category = record.get("dimension") or record.get("impact_category") or "Strategic Market Expansion"
+    real_event_why = str(event_row.get("why_it_matters") or "").strip() if event_row else ""
+    if "analysis unavailable" in real_event_why.lower() or "rate limit" in real_event_why.lower():
+        real_event_why = ""
+
+    if has_deep_analysis:
+        key_impact = record.get("why_it_matters") or real_event_why or ""
+        callout_impact = (
+            record.get("callout_impact")
+            or (key_impact[:160] + "..." if len(key_impact) > 160 else key_impact)
+        )
+        deep_assessment = record.get("why_it_matters") or key_impact
+        sw = record.get("structured_why_it_matters") or {}
+        strategic_lens = {
+            "affected_products": ", ".join(exposed_target_products) or exposed_target_product,
+            "overlapping_segments": ", ".join(record.get("overlapping_customer_segments") or []) or sw.get("q2_overlapping_segments") or "",
+            "competitor_advantage": record.get("competitor_advantage") or sw.get("q3_competitor_advantage") or "",
+            "business_risk": record.get("revenue_margin_exposure") or sw.get("q4_business_risk") or "",
+            "supporting_evidence": ", ".join(record.get("evidence_sources_summary") or []) or sw.get("q5_supporting_evidence_summary") or "",
+            "uncertain_assumptions": record.get("uncertain_assumptions") or sw.get("q6_uncertain_assumptions") or "",
+        }
+        strategic_matrix = dict(strategic_lens)
+    else:
+        key_impact = real_event_why
+        callout_impact = real_event_why[:160] + "..." if len(real_event_why) > 160 else real_event_why
+        deep_assessment = real_event_why
+        strategic_lens = {
+            "affected_products": "",
+            "overlapping_segments": "",
+            "competitor_advantage": "",
+            "business_risk": "",
+            "supporting_evidence": "",
+            "uncertain_assumptions": "",
+        }
+        strategic_matrix = None
 
     # -----------------------------------------------------------------------
-    # 5. Key impact & strategic lens from record
+    # 5. Department cards & Counter-actions (only when has_deep_analysis is True)
     # -----------------------------------------------------------------------
-    key_impact = (
-        record.get("why_it_matters")
-        or f"{comp_name}'s initiative challenges {target_company}'s operating margins and customer retention in core growth segments."
-    )
-    callout_impact = (
-        record.get("callout_impact")
-        or (key_impact[:160] + "..." if len(key_impact) > 160 else key_impact)
-    )
-    deep_assessment = record.get("why_it_matters") or key_impact
+    department_cards: List[Dict[str, Any]] = []
+    counter_actions: List[Dict[str, Any]] = []
+    summary_playbook = ""
 
-    strategic_lens = {
-        "affected_products": (
-            ", ".join(record.get("affected_products") or []) or exposed_target_product
-        ),
-        "overlapping_segments": (
-            ", ".join(record.get("overlapping_customer_segments") or []) or "Core Enterprise Customers"
-        ),
-        "competitor_advantage": record.get("competitor_advantage") or "Infrastructure Footprint",
-        "business_risk": record.get("revenue_margin_exposure") or "Market Share Erosion",
-        "supporting_evidence": (
-            ", ".join(record.get("evidence_sources_summary") or [])
-            or (record.get("structured_why_it_matters") or {}).get("q5_supporting_evidence_summary")
-            or "Regulatory & Pricing Disclosures"
-        ),
-        "uncertain_assumptions": (
-            record.get("uncertain_assumptions")
-            or (record.get("structured_why_it_matters") or {}).get("q6_uncertain_assumptions")
-            or "Customer Migration Velocity"
-        ),
-    }
+    if has_deep_analysis:
+        dept_list = record.get("department_routing")
+        if isinstance(dept_list, list) and dept_list:
+            department_cards = dept_list
+        else:
+            dept_reasons = record.get("department_reasons") or {}
+            department_cards = [
+                {
+                    "department": "Engineering",
+                    "subtitle": f"Technical review vs {comp_name}",
+                    "details": dept_reasons.get("Engineering") or f"Evaluate architectural and capability parity against {comp_name}.",
+                    "icon": "settings",
+                    "risk_summary": f"Technical parity exposure against {comp_name}.",
+                    "routing_action": dept_reasons.get("Engineering") or f"Audit technical benchmarks against {comp_name}.",
+                },
+                {
+                    "department": "Sales",
+                    "subtitle": f"Battlecard update vs {comp_name}",
+                    "details": dept_reasons.get("Sales") or f"Equip field sales with competitive positioning against {comp_name}.",
+                    "icon": "barchart",
+                    "risk_summary": f"Commercial pipeline competition with {comp_name}.",
+                    "routing_action": dept_reasons.get("Sales") or f"Update sales objection handling for {comp_name}.",
+                },
+                {
+                    "department": "Leadership",
+                    "subtitle": f"Strategic positioning vs {comp_name}",
+                    "details": dept_reasons.get("Leadership") or f"Review market positioning and partner strategy relative to {comp_name}.",
+                    "icon": "users",
+                    "risk_summary": f"Strategic market share exposure vs {comp_name}.",
+                    "routing_action": dept_reasons.get("Leadership") or f"Align executive response strategy against {comp_name}.",
+                },
+                {
+                    "department": "Product",
+                    "subtitle": f"Roadmap alignment vs {comp_name}",
+                    "details": dept_reasons.get("Product") or f"Assess roadmap differentiation against {comp_name}.",
+                    "icon": "box",
+                    "risk_summary": f"Product differentiation gap vs {comp_name}.",
+                    "routing_action": dept_reasons.get("Product") or f"Prioritize differentiation capabilities against {comp_name}.",
+                },
+            ]
 
-    strategic_matrix = {
-        "affected_products": strategic_lens["affected_products"],
-        "overlapping_segments": strategic_lens["overlapping_segments"],
-        "competitor_advantage": strategic_lens["competitor_advantage"],
-        "business_risk": strategic_lens["business_risk"],
-        "supporting_evidence": strategic_lens["supporting_evidence"],
-        "uncertain_assumptions": strategic_lens["uncertain_assumptions"],
-    }
-
-    # -----------------------------------------------------------------------
-    # 6. Department cards from record
-    # -----------------------------------------------------------------------
-    dept_reasons = record.get("department_reasons") or {}
-    department_cards = [
-        {
-            "department": "Engineering",
-            "subtitle": f"Technical review vs {comp_name}...",
-            "details": dept_reasons.get("Engineering") or f"Implement performance and capability parity to match {comp_name}'s recent initiative.",
-            "icon": "settings",
-            "risk_summary": f"Technical disparity and integration velocity against {comp_name}.",
-            "routing_action": dept_reasons.get("Engineering") or f"Audit architectural benchmarks and latency SLAs countering {comp_name}.",
-        },
-        {
-            "department": "Sales",
-            "subtitle": f"Deploy battlecard vs {comp_name}...",
-            "details": dept_reasons.get("Sales") or f"Equip field sales teams with objection battlecards targeting total cost of ownership against {comp_name}.",
-            "icon": "barchart",
-            "risk_summary": f"Commercial pipeline pressure and discounting objection risk against {comp_name}.",
-            "routing_action": dept_reasons.get("Sales") or f"Deploy field objection battlecards countering {comp_name}'s commercial positioning.",
-        },
-        {
-            "department": "Leadership",
-            "subtitle": f"Strategic defense vs {comp_name}...",
-            "details": dept_reasons.get("Leadership") or f"Review key partner retention, market positioning, and capital allocation.",
-            "icon": "users",
-            "risk_summary": f"Market share erosion and strategic partnership exposure against {comp_name}.",
-            "routing_action": dept_reasons.get("Leadership") or f"Review strategic retention pacts and executive alliances countering {comp_name}.",
-        },
-        {
-            "department": "Product",
-            "subtitle": f"Roadmap delivery vs {comp_name}...",
-            "details": dept_reasons.get("Product") or f"Accelerate roadmap delivery for feature parity in high-growth segments.",
-            "icon": "box",
-            "risk_summary": f"Product capability differentiation gap emerging from {comp_name}'s new release.",
-            "routing_action": dept_reasons.get("Product") or f"Prioritize roadmap parity features countering {comp_name}.",
-        },
-    ]
-
-    # -----------------------------------------------------------------------
-    # 7. Counter-actions from record
-    # -----------------------------------------------------------------------
-    raw_actions = record.get("action_checklist") or []
-    counter_actions = []
-    if raw_actions:
+        raw_actions = record.get("action_checklist") or []
         for idx, act in enumerate(raw_actions[:3]):
-            timeframe = act.get("suggested_deadline") or f"Within {(idx + 1) * 7} days"
+            timeframe = act.get("suggested_deadline") or act.get("timeframe") or f"Within {(idx + 1) * 7} days"
             dept_name = act.get("department") or act.get("responsible_department") or "Leadership"
-            title_str = act.get("title") or act.get("text") or f"Execute response action {idx + 1} against {comp_name}."
-            next_step = act.get("suggested_next_step") or f"Coordinate with {dept_name} team to review implementation requirements."
-            if not next_step.startswith("Next:"):
+            title_str = act.get("title") or act.get("text") or f"Execute response action {idx + 1}"
+            next_step = act.get("suggested_next_step") or act.get("next_step") or ""
+            if next_step and not next_step.startswith("Next:"):
                 next_step = f"Next: {next_step}"
-
             counter_actions.append({
                 "id": act.get("id") or f"act_{idx + 1}",
                 "number": idx + 1,
@@ -1307,64 +1369,23 @@ def get_intelligence_detail(
                 "status": act.get("status") or ("In Progress" if idx == 0 else "Accepted"),
                 "business_justification": act.get("business_justification") or act.get("expected_outcome") or "",
             })
-    else:
-        counter_actions = [
-            {
-                "id": "act_1",
-                "number": 1,
-                "title": f"Audit core operational metrics and SLAs to defend against {comp_name}.",
-                "department": "Engineering",
-                "priority": "Critical",
-                "timeframe": "Within 5 days",
-                "days": "5 days",
-                "next_step": f"Next: Benchmark performance disparities directly with technical leads.",
-                "status": "In Progress",
-                "business_justification": f"Prevents performance gap from eroding customer trust and conversion against {comp_name}.",
-            },
-            {
-                "id": "act_2",
-                "number": 2,
-                "title": f"Deploy sales battlecards countering {comp_name}'s aggressive positioning.",
-                "department": "Sales",
-                "priority": "High",
-                "timeframe": "Within 10 days",
-                "days": "10 days",
-                "next_step": f"Next: Distribute comparative capability sheets to sales team.",
-                "status": "Accepted",
-                "business_justification": f"Prevents account migration and customer defection to {comp_name}.",
-            },
-            {
-                "id": "act_3",
-                "number": 3,
-                "title": f"Audit partner retention and roll out strategic counter-incentives.",
-                "department": "Leadership",
-                "priority": "Medium",
-                "timeframe": "Within 14 days",
-                "days": "14 days",
-                "next_step": f"Next: Conduct executive sponsor reviews with top partners.",
-                "status": "Accepted",
-                "business_justification": f"Deepens partner loyalty and market retention against {comp_name}.",
-            },
-        ]
-
-    summary_playbook = " ".join([f"{a['number']}. {a['title']}" for a in counter_actions])
+        summary_playbook = " ".join([f"{a['number']}. {a['title']}" for a in counter_actions])
 
     # -----------------------------------------------------------------------
-    # 8. Urgency, time horizon, cycle review
+    # 6. Urgency, time horizon, verification & confidence
     # -----------------------------------------------------------------------
-    urgency_tier = record.get("urgency") or "High"
-    priority_tier = f"{urgency_tier} Urgency" if not urgency_tier.endswith("Urgency") else urgency_tier
+    urgency_tier = record.get("urgency") or (
+        "High" if str((event_row or {}).get("tier") or "").lower() in ("must-know", "critical", "high") else "Medium"
+    )
+    priority_tier = f"{urgency_tier} Urgency" if not str(urgency_tier).endswith("Urgency") else urgency_tier
     time_horizon = record.get("time_horizon") or "Tactical (<30d)"
     cycle_review_due = (now + timedelta(days=21)).strftime("%b %d, %Y")
 
-    # -----------------------------------------------------------------------
-    # 9. Verification & confidence
-    # -----------------------------------------------------------------------
     evidence_sources = list(record.get("evidence_sources") or [])
     if event_row and event_row.get("url"):
         ev_url = str(event_row.get("url")).strip()
         if ev_url and not any(s.get("url") == ev_url for s in evidence_sources):
-            ev_srcs = event_row.get("contributing_sources") or ["Verified Source"]
+            ev_srcs = event_row.get("contributing_sources") or [event_row.get("source") or "Verified Source"]
             src_label = ev_srcs[0] if isinstance(ev_srcs, list) and ev_srcs else str(ev_srcs)
             evidence_sources.insert(0, {
                 "source": src_label,
@@ -1376,41 +1397,39 @@ def get_intelligence_detail(
             evidence_sources = evidence_sources[:4]
 
     verified_sources_count = len(evidence_sources) if evidence_sources else (
-        (event_row.get("corroboration_count") or 1) if event_row else 4
+        int(event_row.get("corroboration_count") or 1) if event_row else 0
     )
-    confidence_score = record.get("confidence") or 84.8
+    confidence_score = record.get("confidence") or (
+        85.0 if str((event_row or {}).get("fact_confidence") or "").lower() == "high"
+        else 70.0 if event_row else 0.0
+    )
 
     sources_list = [
         {
-            "name": s.get("source") or s.get("title") or "Verified Publication",
+            "name": s.get("source") or s.get("title") or "Verified Source",
             "url": s.get("url") or f"https://www.{_slug(comp_name)}.com",
             "type": "Press" if any(k in (s.get("source") or "").lower() for k in ["press", "news", "times", "reuters", "bloomberg"])
                     else "Policy" if any(k in (s.get("source") or "").lower() for k in ["policy", "circular", "seller", "central", "schedule"])
-                    else "Regulatory"
+                    else "Verified"
         }
         for s in evidence_sources
     ]
-    if not sources_list:
-        sources_list = [
-            {"name": f"{comp_name} Official Documentation", "url": f"https://www.{_slug(comp_name)}.com", "type": "Policy"},
-            {"name": "Industry Analysis & Market Report", "url": "https://www.reuters.com", "type": "Press"}
-        ]
 
-    # Logo: derive from comp_name slug
     logo = _slug(comp_name)
 
     return {
         "id": norm_id,
+        "has_deep_analysis": has_deep_analysis,
         "competitor_name": comp_name,
         "target_company": target_company,
         "logo": logo,
         "urgency_badge": priority_tier,
         "threat_badge": "Direct Competitive Threat",
         "confidence_badge": f"{confidence_score}% Calibrated Confidence",
-        "subtitle": "Executive 6-Dimension Strategic Intelligence Profile",
+        "subtitle": "Grounded Competitive Intelligence Profile" if not has_deep_analysis else "Executive 6-Dimension Strategic Intelligence Profile",
         "last_updated": now.strftime("%b %d, %Y • %I:%M %p"),
         "critical_counter_window": {
-            "active": True if "high" in priority_tier.lower() or "critical" in priority_tier.lower() else False,
+            "active": bool("high" in priority_tier.lower() or "critical" in priority_tier.lower()),
             "window_text": f"Cycle Review Due: {cycle_review_due}"
         },
         "exposed_target_products": exposed_target_products,
@@ -1456,3 +1475,121 @@ def get_intelligence_detail(
             "evidence_sources": evidence_sources,
         },
     }
+
+
+def generate_intelligence_detail_on_demand(
+    detail_id: str,
+    target_company: str = "Flipkart",
+    tenant_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Generate authentic, company-specific 6-dimension strategic intelligence on demand
+    via the multi-provider LLM cascade (Groq GPT-OSS / Llama / Qwen + optional Gemini),
+    cache it per (tenant_id, detail_id), and return the updated detail payload.
+    """
+    import requests as _requests
+    from . import analysis_agent
+
+    tid, norm_id, event_row, comp_name = _resolve_intelligence_context(
+        detail_id=detail_id,
+        target_company=target_company,
+        tenant_id=tenant_id,
+    )
+
+    ev_title = (event_row or {}).get("title") or f"{comp_name} competitive development"
+    ev_summary = (event_row or {}).get("event_summary") or (event_row or {}).get("raw_excerpt") or ev_title
+    ev_url = (event_row or {}).get("url") or ""
+    ev_sources = (event_row or {}).get("contributing_sources") or [(event_row or {}).get("source") or "Market Signal"]
+
+    sys_prompt = (
+        "You are a Principal Competitive Strategy Analyst. Return ONLY valid JSON with no markdown fences. "
+        "Be concrete, specific to the exact companies and event provided, and avoid generic boilerplate."
+    )
+    user_prompt = (
+        f"Target Company (our company): {target_company}\n"
+        f"Competitor: {comp_name}\n"
+        f"Observed Event Title: {ev_title}\n"
+        f"Observed Event Details: {ev_summary}\n"
+        f"Sources: {', '.join(str(s) for s in ev_sources) if isinstance(ev_sources, list) else ev_sources}\n"
+        f"Reference URL: {ev_url}\n\n"
+        "Generate a JSON object with these exact keys:\n"
+        "{\n"
+        '  "why_it_matters": "2-3 concrete sentences explaining strategic impact on the target company",\n'
+        '  "exposed_target_products": ["2-3 specific product/business areas of the target company impacted"],\n'
+        '  "exposed_product_analysis": "1-2 sentences on why those specific product areas are exposed",\n'
+        '  "urgency": "Critical" | "High" | "Medium" | "Low",\n'
+        '  "time_horizon": "Immediate (<7d)" | "Tactical (<30d)" | "Strategic (30-90d)",\n'
+        '  "overlapping_customer_segments": ["2 specific customer segments"],\n'
+        '  "competitor_advantage": "Concise 1-sentence advantage gained by competitor",\n'
+        '  "revenue_margin_exposure": "Concise 1-sentence commercial/margin risk or opportunity",\n'
+        '  "evidence_sources_summary": ["1-2 grounded evidence source labels"],\n'
+        '  "uncertain_assumptions": "1 concise sentence on what remains unconfirmed",\n'
+        '  "department_routing": [\n'
+        '    {"department": "Engineering", "subtitle": "short 4-6 word action", "routing_action": "1 specific sentence", "icon": "settings"},\n'
+        '    {"department": "Sales", "subtitle": "short 4-6 word action", "routing_action": "1 specific sentence", "icon": "barchart"},\n'
+        '    {"department": "Leadership", "subtitle": "short 4-6 word action", "routing_action": "1 specific sentence", "icon": "users"},\n'
+        '    {"department": "Product", "subtitle": "short 4-6 word action", "routing_action": "1 specific sentence", "icon": "box"}\n'
+        "  ],\n"
+        '  "action_checklist": [\n'
+        '    {"title": "Specific action 1", "department": "Engineering", "priority": "Critical", "suggested_deadline": "Within 5 days", "suggested_next_step": "Specific immediate next step"},\n'
+        '    {"title": "Specific action 2", "department": "Product", "priority": "High", "suggested_deadline": "Within 10 days", "suggested_next_step": "Specific immediate next step"},\n'
+        '    {"title": "Specific action 3", "department": "Sales", "priority": "Medium", "suggested_deadline": "Within 14 days", "suggested_next_step": "Specific immediate next step"}\n'
+        "  ]\n"
+        "}"
+    )
+
+    parsed: Optional[Dict[str, Any]] = None
+    cascade = analysis_agent._get_provider_cascade()
+    for provider, api_url, api_key, model in cascade:
+        try:
+            resp = _requests.post(
+                api_url,
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": sys_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": 0.25,
+                    "response_format": {"type": "json_object"},
+                },
+                timeout=25,
+            )
+            if resp.status_code == 429 or resp.status_code in (401, 403):
+                continue
+            resp.raise_for_status()
+            raw_txt = resp.json()["choices"][0]["message"]["content"]
+            cleaned = re.sub(r"^```json\s*", "", raw_txt.strip(), flags=re.IGNORECASE)
+            cleaned = re.sub(r"\s*```$", "", cleaned.strip())
+            cand = json.loads(cleaned)
+            if isinstance(cand, dict) and cand.get("why_it_matters"):
+                parsed = cand
+                break
+        except Exception as e:
+            logger.debug(f"On-demand detail LLM failed on {provider}/{model}: {e}")
+            continue
+
+    if not parsed:
+        raise RuntimeError("No LLM provider succeeded for on-demand strategic analysis. Check GROQ_API_KEY or GEMINI_API_KEY.")
+
+    cache_record = {
+        "headline": ev_title,
+        "what_happened": ev_summary,
+        "why_it_matters": parsed.get("why_it_matters", ""),
+        "affected_products": parsed.get("exposed_target_products") or [f"{target_company} Core Offering"],
+        "exposed_product_analysis": parsed.get("exposed_product_analysis", ""),
+        "urgency": parsed.get("urgency", "Medium"),
+        "time_horizon": parsed.get("time_horizon", "Tactical (<30d)"),
+        "overlapping_customer_segments": parsed.get("overlapping_customer_segments") or [],
+        "competitor_advantage": parsed.get("competitor_advantage", ""),
+        "revenue_margin_exposure": parsed.get("revenue_margin_exposure", ""),
+        "evidence_sources_summary": parsed.get("evidence_sources_summary") or [str(s) for s in ev_sources[:2]],
+        "uncertain_assumptions": parsed.get("uncertain_assumptions", ""),
+        "department_routing": parsed.get("department_routing") or [],
+        "action_checklist": parsed.get("action_checklist") or [],
+        "confidence": 82.0 if event_row else 74.0,
+        "analysis_source": "llm_on_demand",
+    }
+    _save_detail_cache_entry(tid, [norm_id, _slug(comp_name)], cache_record)
+    return get_intelligence_detail(detail_id=detail_id, target_company=target_company, tenant_id=tid)

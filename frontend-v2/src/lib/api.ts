@@ -2674,6 +2674,7 @@ export interface OverviewPayload {
 
 export interface IntelligenceDetailPayload {
   id: string;
+  has_deep_analysis?: boolean;
   competitor_name: string;
   target_company: string;
   logo: string;
@@ -2811,6 +2812,30 @@ export async function fetchIntelligenceDetail(
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`Failed to fetch intelligence detail for ${detailId} (${res.status})`);
+  return res.json();
+}
+
+export async function generateIntelligenceDeepAnalysis(
+  detailId: string,
+  targetCompany: string = "Flipkart",
+  tenantId?: string
+): Promise<IntelligenceDetailPayload> {
+  const params = new URLSearchParams({ target_company: targetCompany });
+  if (tenantId) params.set("tenant_id", tenantId);
+
+  const baseUrl = typeof window !== "undefined"
+    ? `/api/intelligence/${encodeURIComponent(detailId)}/analyze?${params.toString()}`
+    : `${API_BASE_URL}/api/intelligence/${encodeURIComponent(detailId)}/analyze?${params.toString()}`;
+
+  const res = await fetch(baseUrl, {
+    method: "POST",
+    headers: getTenantHeaders(tenantId, false),
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(`Failed to generate strategic analysis (${res.status}): ${errText}`);
+  }
   return res.json();
 }
 
