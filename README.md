@@ -4,11 +4,12 @@
 
 **Autonomous Multi-Tenant Competitive Intelligence & Strategic Decision Engine**
 
+[![Live App](https://img.shields.io/badge/Live%20App-prism--iq--red.vercel.app-000000?style=flat&logo=vercel&logoColor=white)](https://prism-iq-red.vercel.app)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-PrismIQ-181717?style=flat&logo=github)](https://github.com/Preeti-Antil02/PrismIQ)
 [![Next.js](https://img.shields.io/badge/Next.js-16%20App%20Router-black?logo=next.js)](https://nextjs.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.12-blue?logo=python)](https://python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-8--Node%20Orchestrator-orange)](https://langchain-ai.github.io/langgraph/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS%203.4-38B2AC?logo=tailwind-css)](https://tailwindcss.com/)
 
 *PrismIQ continuously surveils competitor ecosystems across multi-channel signals, suppresses noise with zero hallucination, scores enterprise threats across 6 strategic dimensions, and produces actionable counter-action playbooks for leadership, engineering, product, and sales teams.*
 
