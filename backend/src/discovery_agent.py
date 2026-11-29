@@ -47,10 +47,17 @@ logger = logging.getLogger(__name__)
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 FALLBACK_GROQ_MODELS = [
     "openai/gpt-oss-120b",
+    "llama-3.3-70b-versatile",
     "qwen/qwen3.8-27b",
+    "llama-3.1-8b-instant",
     "openai/gpt-oss-20b",
+]
+GEMINI_DISCOVERY_MODELS = [
+    os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+    "gemini-2.5-flash-lite",
 ]
 
 GROQ_DAILY_TOKEN_LIMIT = 200000
@@ -623,18 +630,27 @@ def _call_groq_discovery(
     max_retries: int = 3,
 ) -> Dict[str, Any]:
     api_key = os.getenv("GROQ_API_KEY", "").strip().strip("\"'").strip()
-    if not api_key:
-        raise LLMUnavailableError("GROQ_API_KEY is not configured.")
+    gemini_key = os.getenv("GEMINI_API_KEY", "").strip().strip("\"'").strip()
+    if not api_key and not gemini_key:
+        raise LLMUnavailableError("Neither GROQ_API_KEY nor GEMINI_API_KEY is configured.")
 
     models_to_try = [model] if model else [DEFAULT_GROQ_MODEL]
     for fb in FALLBACK_GROQ_MODELS:
         if fb not in models_to_try:
             models_to_try.append(fb)
 
+    provider_attempts: List[Tuple[str, str, str, str]] = []
+    if api_key:
+        for m in models_to_try:
+            provider_attempts.append(("groq", GROQ_API_URL, api_key, m))
+    if gemini_key:
+        for gm in GEMINI_DISCOVERY_MODELS:
+            provider_attempts.append(("gemini", GEMINI_OPENAI_URL, gemini_key, gm))
+
     last_error = None
-    for current_model in models_to_try:
+    for provider, api_url, p_key, current_model in provider_attempts:
         headers = {
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {p_key}",
             "Content-Type": "application/json",
         }
         payload = {
@@ -650,7 +666,7 @@ def _call_groq_discovery(
 
         for attempt in range(max_retries):
             try:
-                resp = requests.post(GROQ_API_URL, headers=headers, json=payload, timeout=30)
+                resp = requests.post(api_url, headers=headers, json=payload, timeout=30)
                 if resp.status_code == 200:
                     data = resp.json()
                     usage = data.get("usage", {})

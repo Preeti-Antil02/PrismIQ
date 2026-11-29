@@ -26,11 +26,20 @@ except ImportError:
     from report_agent import _calculate_decision_score, _assign_finding_tier
 
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_OPENAI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 DEFAULT_GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 GROQ_MODELS = [
     "openai/gpt-oss-120b",
     "qwen/qwen3.8-27b",
     "openai/gpt-oss-20b",
+]
+LLAMA_GROQ_MODELS = [
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+]
+GEMINI_MODELS = [
+    os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+    "gemini-2.5-flash-lite",
 ]
 
 _ACTIVE_GROQ_MODELS: Optional[List[str]] = None
@@ -377,6 +386,35 @@ def _synthesize_fallback_analysis(signal: Dict[str, Any], target_company: Option
     }
 
 
+def _get_provider_cascade() -> List[Tuple[str, str, str, str]]:
+    """
+    Build ordered multi-provider cascade of (provider, url, api_key, model).
+    Combines Groq (GPT-OSS + Llama + Qwen) and Google Gemini (when GEMINI_API_KEY is set)
+    so rate limits on one model/provider cleanly spill over to the next.
+    """
+    groq_key = (os.getenv("GROQ_API_KEY") or "").strip()
+    gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    cascade: List[Tuple[str, str, str, str]] = []
+
+    groq_models = get_active_groq_models() if groq_key else []
+    if groq_models:
+        cascade.append(("groq", GROQ_API_URL, groq_key, groq_models[0]))
+        if LLAMA_GROQ_MODELS:
+            cascade.append(("groq", GROQ_API_URL, groq_key, LLAMA_GROQ_MODELS[0]))
+        if gemini_key:
+            for gm in GEMINI_MODELS:
+                cascade.append(("gemini", GEMINI_OPENAI_URL, gemini_key, gm))
+        for m in groq_models[1:]:
+            cascade.append(("groq", GROQ_API_URL, groq_key, m))
+        for lm in LLAMA_GROQ_MODELS[1:]:
+            cascade.append(("groq", GROQ_API_URL, groq_key, lm))
+    elif gemini_key:
+        for gm in GEMINI_MODELS:
+            cascade.append(("gemini", GEMINI_OPENAI_URL, gemini_key, gm))
+
+    return cascade
+
+
 @traceable(run_type="llm", name="analysis_agent_llm_call")
 def _call_groq(
     system_prompt: str,
@@ -385,21 +423,18 @@ def _call_groq(
     fallback_signal: Optional[Dict[str, Any]] = None,
     target_company: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Execute API call to Groq to perform intelligence analysis with rate-limit retry handling and model cascading."""
-    api_key = os.getenv("GROQ_API_KEY")
-    sig = fallback_signal or _extract_signal_from_prompt(user_prompt)
-
-    if not api_key:
-        logger.warning("GROQ_API_KEY not set. Marking event pending without synthetic fallback.")
+    """Execute API call across Groq + Gemini model cascade with rate-limit retry handling."""
+    cascade = _get_provider_cascade()
+    if not cascade:
+        logger.warning("Neither GROQ_API_KEY nor GEMINI_API_KEY is set. Marking event pending without synthetic fallback.")
         return {"why_it_matters": None, "confidence": "Low", "analysis_status": "pending_llm_key_missing", "skip": True}
 
-    headers = {
-        "Authorization": f"Bearer {api_key.strip()}",
-        "Content-Type": "application/json",
-    }
-
-    # Model cascade across open-weight models to absorb rate limits
-    for model in get_active_groq_models():
+    # Model cascade across Groq (GPT-OSS, Llama, Qwen) and Gemini models to absorb rate limits
+    for provider, api_url, api_key, model in cascade:
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
         payload = {
             "model": model,
             "messages": [
@@ -412,14 +447,14 @@ def _call_groq(
         for attempt in range(max_retries):
             t_model_start = time.monotonic()
             try:
-                response = requests.post(GROQ_API_URL, headers=headers, json=payload, timeout=20)
+                response = requests.post(api_url, headers=headers, json=payload, timeout=20)
 
                 if response.status_code in (401, 403):
-                    logger.warning(f"Groq API authentication error ({response.status_code}). Marking event pending.")
-                    return {"why_it_matters": None, "confidence": "Low", "analysis_status": "pending_llm_auth_error", "skip": True}
+                    logger.warning(f"{provider} API authentication error ({response.status_code}) on {model}. Trying next...")
+                    break
 
                 if response.status_code == 429:
-                    logger.warning(f"Groq 429 rate limit hit for model {model}. Cascading to next model...")
+                    logger.warning(f"{provider} 429 rate limit hit for model {model}. Cascading to next model...")
                     _GROQ_METRICS["rate_limits_429"] += 1
                     break
 
@@ -588,9 +623,13 @@ def _call_groq_batch(
     user_prompt = f"{tenant_context}Analyze the following {len(batch_signals)} competitive events:\n\n" + "\n\n".join(events_text)
 
     batch_succeeded = False
-    for model in get_active_groq_models():
+    for provider, api_url, api_key, model in _get_provider_cascade():
         if batch_succeeded:
             break
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
         payload = {
             "model": model,
             "messages": [
@@ -604,9 +643,12 @@ def _call_groq_batch(
         for attempt in range(max_retries):
             t_batch_start = time.monotonic()
             try:
-                response = requests.post(GROQ_API_URL, headers=headers, json=payload, timeout=25)
+                response = requests.post(api_url, headers=headers, json=payload, timeout=25)
+                if response.status_code in (401, 403):
+                    logger.warning(f"{provider} batch auth error ({response.status_code}) on {model}. Trying next...")
+                    break
                 if response.status_code == 429:
-                    logger.warning(f"Groq batch 429 rate limit hit for model {model}. Cascading to next model...")
+                    logger.warning(f"{provider} batch 429 rate limit hit for model {model}. Cascading to next model...")
                     _GROQ_METRICS["rate_limits_429"] += 1
                     break
 
