@@ -32,7 +32,6 @@
   - [1. Clone Repository](#1-clone-repository)
   - [2. Backend Setup (FastAPI & LangGraph)](#2-backend-setup-fastapi--langgraph)
   - [3. Frontend Setup (Next.js 16)](#3-frontend-setup-nextjs-16)
-  - [4. Environment Variables Guide](#4-environment-variables-guide)
 - [Testing & Quality Assurance](#-testing--quality-assurance)
 - [Project Directory Structure](#-project-directory-structure)
 - [Security, Privacy & Data Isolation](#-security-privacy--data-isolation)
@@ -269,47 +268,7 @@ npm run dev
 ```
 *Frontend application will be accessible at `http://localhost:3000`.*
 
----
-
-### 4. Environment Variables Guide
-
-Configure your `backend/.env` file with your credentials. **Never commit actual API keys or credentials to Git.**
-
-```env
-# ==========================================
-# Domain & Target Configuration
-# ==========================================
-TARGET_COMPANY=Vercel
-COMPETITORS=Netlify,Cloudflare Pages,Cloudflare Workers
-SOURCES=news,github,jobs,pricing,research
-
-# ==========================================
-# Database & Multi-Tenancy Configuration
-# ==========================================
-# (Optional) Supabase / PostgreSQL connection string
-SUPABASE_DB_URL=postgresql://user:password@host:5432/postgres
-OWNER_TENANT_ID=00000000-0000-0000-0000-000000000000
-
-# ==========================================
-# LLM Providers (At least one recommended)
-# ==========================================
-# Groq API Key (High-speed multi-model cascade)
-GROQ_API_KEY=your_groq_api_key_here
-
-# (Optional) Google Gemini API Key
-GEMINI_API_KEY=your_gemini_api_key_here
-
-# ==========================================
-# External Signal Ingestion Keys (Optional)
-# ==========================================
-# GitHub Personal Access Token (Increases rate limit from 60 to 5,000 req/hr)
-GITHUB_TOKEN=your_github_personal_access_token_here
-
-# Currents API Key (For real-time commercial news wire)
-CURRENTS_API_KEY=your_currents_api_key_here
-```
-
-> **Note:** If no external LLM API keys are provided, PrismIQ gracefully defaults to its built-in deterministic heuristic analysis engine, allowing local testing without active API subscriptions.
+> **Configuration Note:** For optional external API keys (LLMs, GitHub token, or news wire), refer to `backend/.env.example`. If no external API keys are configured, PrismIQ automatically defaults to its built-in deterministic heuristic analysis engine.
 
 ---
 
