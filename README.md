@@ -9,7 +9,6 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-8--Node%20Orchestrator-orange)](https://langchain-ai.github.io/langgraph/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS%203.4-38B2AC?logo=tailwind-css)](https://tailwindcss.com/)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 *PrismIQ continuously surveils competitor ecosystems across multi-channel signals, suppresses noise with zero hallucination, scores enterprise threats across 6 strategic dimensions, and produces actionable counter-action playbooks for leadership, engineering, product, and sales teams.*
 
@@ -344,9 +343,3 @@ PrismIQ/
 - **Zero Data Leakage:** All competitor telemetry, company profiles, and analysis dossiers are isolated by tenant identifier.
 - **No Secret Hardcoding:** All credentials, keys, and tokens are strictly accessed via environment variables.
 - **Air-Gapped Ready:** Deterministic heuristic fallback ensures operational integrity even in offline environments without external internet connectivity.
-
----
-
-## 📄 License
-
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
