@@ -139,7 +139,8 @@ class EmergingCompetitorService:
             for s in data["signals"][:3]:
                 sources.append({"type": "signal", "id": s.get("id"), "title": s.get("title")})
             for f in data["feedback_mentions"][:3]:
-                sources.append({"type": "feedback", "id": f.get("id"), "summary": str(f.get("feedback_text", ""))[:80]})
+                fb_txt = str(f.get("raw_quote") or f.get("feedback_text") or "")[:80]
+                sources.append({"type": "feedback", "id": f.get("id"), "summary": fb_txt})
 
             # Check if this candidate was previously recorded
             cand_id = None
@@ -167,6 +168,74 @@ class EmergingCompetitorService:
             results.append(saved)
 
         return results
+
+    def stage_unknown_competitor(
+        self,
+        company_name: str,
+        source_type: str = "customer_feedback",
+        quote_summary: str = "",
+        source_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Automatically stage an untracked competitor into emerging_competitor_candidates
+        for later analyst verification, incrementing corroboration_count on repeat mentions.
+        """
+        raw_name = str(company_name or "").strip()
+        if not raw_name or raw_name.lower() in ("unknown", "generic", "n/a", "our company"):
+            return None
+
+        norm = normalize_company_name(raw_name)
+        if not norm:
+            return None
+
+        tracked_normalized = {normalize_company_name(c) for c in self._get_tracked_company_names()}
+        if norm in tracked_normalized:
+            return None
+
+        existing_cands = batch4_storage.list_emerging_candidates(self.tenant_id, limit=200)
+        prev = next((c for c in existing_cands if normalize_company_name(c.get("company_name", "")) == norm), None)
+
+        evidence_entry = {
+            "type": source_type,
+            "id": source_id,
+            "summary": str(quote_summary or "")[:120],
+        }
+
+        if prev:
+            prev_sources = list(prev.get("discovery_sources") or [])
+            if not (source_id and any(s.get("id") == source_id for s in prev_sources)):
+                prev_sources = (prev_sources + [evidence_entry])[-10:]
+            new_count = int(prev.get("corroboration_count") or 1) + 1
+            relevance = min(100.0, 20.0 + new_count * 20.0)
+            payload = {
+                "id": prev.get("id"),
+                "company_name": prev.get("company_name") or raw_name,
+                "domain": prev.get("domain"),
+                "industry": prev.get("industry") or "Enterprise Software",
+                "discovery_explanation": f"Detected across {new_count} customer/field intelligence citation(s) as an untracked competitor.",
+                "similarity_reason": prev.get("similarity_reason") or f"Mentioned in {source_type}",
+                "discovery_sources": prev_sources,
+                "supporting_signals": prev_sources,
+                "review_status": prev.get("review_status", "pending_approval"),
+                "relevance_score": round(relevance, 2),
+                "corroboration_count": new_count,
+            }
+        else:
+            payload = {
+                "id": str(uuid.uuid4()),
+                "company_name": raw_name,
+                "domain": None,
+                "industry": "Enterprise Software",
+                "discovery_explanation": f"Detected in {source_type} as an untracked competitor.",
+                "similarity_reason": f"Mentioned in {source_type}",
+                "discovery_sources": [evidence_entry],
+                "supporting_signals": [evidence_entry],
+                "review_status": "pending_approval",
+                "relevance_score": 40.0,
+                "corroboration_count": 1,
+            }
+
+        return batch4_storage.save_emerging_candidate(payload, self.tenant_id)
 
     def list_candidates(self, status: Optional[str] = None, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
         """List tracked emerging competitor candidates."""

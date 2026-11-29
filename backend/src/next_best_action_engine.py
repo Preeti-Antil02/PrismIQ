@@ -12,6 +12,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import batch2_storage
 from . import battlecard_storage
+from . import crm_intelligence_service
+from . import triangulation_service
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +313,68 @@ class NextBestActionEngine:
                     })
             except Exception as exc:
                 logger.warning(f"Failed event-backed Next Best Action synthesis: {exc}")
+
+        # -------------------------------------------------------------------
+        # 5. Cross-Source Triangulated & Revenue-Weighted Actions (Phase 6)
+        # -------------------------------------------------------------------
+        try:
+            crm_summary = crm_intelligence_service.compute_win_loss_summary(self.tenant_id)
+            for comp_entry in crm_summary.get("competitors", [])[:5]:
+                comp_name = comp_entry.get("competitor_name") or ""
+                if comp_filter and comp_name.lower() != comp_filter.lower():
+                    continue
+                lost_deals = int(comp_entry.get("lost_deals") or 0)
+                lost_arr = float(comp_entry.get("lost_arr") or 0.0)
+                if lost_deals < 1 or (lost_arr <= 0 and lost_deals < 2):
+                    continue
+
+                tri = triangulation_service.build_competitor_triangulation(self.tenant_id, comp_name)
+                top_sig = (tri.get("triangulated_signals") or [None])[0]
+                aspect = (top_sig or {}).get("aspect") or (
+                    (comp_entry.get("top_loss_reasons") or [{}])[0].get("category") or "Competitive Positioning"
+                )
+                conviction = (top_sig or {}).get("conviction") or "Medium"
+                is_product = aspect in ("Product Capability & Features", "Integrations & API", "Reliability, Performance & Security")
+                team_title = "Product" if is_product else "Sales"
+                team_key = team_title.lower()
+                cat_key = "feature_gap" if is_product else ("pricing_counter" if "Pricing" in aspect else "objection_response")
+                urgency = "Critical" if (conviction == "High" or lost_arr >= 100000) else "High"
+
+                ev_list = [
+                    {
+                        "source": "CRM Win/Loss",
+                        "quote": f"{lost_deals} lost deal(s) vs {comp_name} totaling ${lost_arr:,.0f} ARR (win rate {comp_entry.get('win_rate')}%).",
+                        "competitor": comp_name,
+                    }
+                ]
+                for sq in ((top_sig or {}).get("sample_quotes") or [])[:2]:
+                    ev_list.append({
+                        "source": sq.get("source", "Field/Review"),
+                        "quote": sq.get("text", ""),
+                        "competitor": comp_name,
+                    })
+
+                generated.append({
+                    "team": team_title,
+                    "affected_team": team_key,
+                    "category": cat_key,
+                    "title": f"Counter {comp_name} on {aspect} (${lost_arr:,.0f} ARR lost)",
+                    "what_happened": (
+                        f"{lost_deals} CRM deal(s) worth ${lost_arr:,.0f} ARR lost to {comp_name}; "
+                        f"triangulated across {(top_sig or {}).get('source_family_count', 1)} source family(ies) on {aspect}."
+                    ),
+                    "why_it_matters": f"Direct pipeline revenue impact (${lost_arr:,.0f} lost ARR) corroborated by market/field evidence.",
+                    "recommended_action": (
+                        f"Prioritize {aspect} counter-playbook and roadmap/battlecard updates against {comp_name}."
+                    ),
+                    "urgency": urgency,
+                    "confidence": conviction,
+                    "related_competitor": comp_name,
+                    "review_status": "pending",
+                    "supporting_evidence": ev_list,
+                })
+        except Exception as exc:
+            logger.warning(f"Cross-source NBA triangulation skipped: {exc}")
 
         # Save to database / memory with deduplication
         if generated:

@@ -35,8 +35,21 @@ TRIGGER_MODE: str = os.getenv("PIPELINE_TRIGGER_MODE", "manual").strip()
 FRESHNESS_DECAY_HALF_LIFE_DAYS: float = float(os.getenv("FRESHNESS_DECAY_HALF_LIFE_DAYS", "3.0"))
 UNDATED_FALLBACK_AGE_DAYS: float = float(os.getenv("UNDATED_FALLBACK_AGE_DAYS", "14.0"))
 
-# Slack Delivery Configuration
+# Pumble / Slack Delivery & Inbound Configuration
+PUMBLE_WEBHOOK_URL: str = os.getenv("PUMBLE_WEBHOOK_URL", "").strip()
+PUMBLE_API_BASE_URL: str = os.getenv("PUMBLE_API_BASE_URL", "https://api.pumble.com").strip().rstrip("/")
+PUMBLE_API_KEY: str = os.getenv("PUMBLE_API_KEY", "").strip()
+PUMBLE_POLL_TIMEOUT_SECONDS: float = float(os.getenv("PUMBLE_POLL_TIMEOUT_SECONDS", "10.0"))
 SLACK_WEBHOOK_URL: str = os.getenv("SLACK_WEBHOOK_URL", "").strip()
+
+# Dedicated Customer Voice Classification Provider (decoupled from analysis_agent)
+CUSTOMER_VOICE_LLM_PROVIDER: str = os.getenv("CUSTOMER_VOICE_LLM_PROVIDER", "gemini").strip().lower()
+CUSTOMER_VOICE_GEMINI_API_KEY: str = (
+    os.getenv("CUSTOMER_VOICE_GEMINI_API_KEY") or os.getenv("GEMINI_API_KEY") or ""
+).strip()
+CUSTOMER_VOICE_GEMINI_MODEL: str = os.getenv("CUSTOMER_VOICE_GEMINI_MODEL", "gemini-2.5-flash").strip()
+CUSTOMER_VOICE_BATCH_SIZE: int = max(1, min(50, int(os.getenv("CUSTOMER_VOICE_BATCH_SIZE", "15"))))
+CUSTOMER_VOICE_TIMEOUT_SECONDS: float = float(os.getenv("CUSTOMER_VOICE_TIMEOUT_SECONDS", "15.0"))
 
 # LangSmith Observability & Tracing Configuration
 LANGCHAIN_TRACING_V2: bool = os.getenv("LANGCHAIN_TRACING_V2", "false").lower() in ("true", "1", "yes")

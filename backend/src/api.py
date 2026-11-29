@@ -91,10 +91,15 @@ class AddTrackedCompanyRequest(BaseModel):
 
 
 class SaveDeliveryConfigRequest(BaseModel):
-    slack_webhook_url: str = Field(..., description="Incoming Slack webhook URL")
-    channel_name: str = Field("#competitive-intelligence", description="Slack channel name")
-    is_active: bool = Field(True, description="Whether Slack alerts are actively enabled")
+    webhook_url: Optional[str] = Field(None, description="Incoming Pumble/Slack/Webhook URL")
+    slack_webhook_url: Optional[str] = Field(None, description="Legacy Slack webhook URL alias")
+    channel_type: Optional[str] = Field(None, description="Channel type: pumble, slack, or generic_webhook")
+    channel_name: str = Field("#competitive-intelligence", description="Target channel name")
+    is_active: bool = Field(True, description="Whether alerts are actively enabled")
     delivery_cadence: str = Field("daily", description="Delivery cadence (daily, realtime, weekly)")
+    pumble_channel_id: Optional[str] = Field(None, description="Optional Pumble channel ID for inbound polling")
+    pumble_api_key: Optional[str] = Field(None, description="Optional Pumble API Addon key for inbound polling")
+    inbound_enabled: bool = Field(False, description="Whether inbound Pumble channel polling is enabled")
 
 
 # ============================================================================
@@ -2539,16 +2544,37 @@ def save_delivery_config_endpoint(
     tenant_id: str = Depends(get_current_tenant),
 ) -> Dict[str, Any]:
     """
-    Configure or update Slack webhook alert channel for the tenant under RLS.
+    Configure or update Pumble/Slack webhook alert channel and optional Pumble inbound config under RLS.
     """
-    webhook = req.slack_webhook_url.strip()
+    webhook = (req.webhook_url if req.webhook_url is not None else (req.slack_webhook_url or "")).strip()
     if not webhook and req.is_active:
-        raise HTTPException(status_code=400, detail="Slack webhook URL cannot be empty when delivery is active")
-    if webhook and not webhook.startswith("https://hooks.slack.com/"):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid Slack webhook URL format. Must start with https://hooks.slack.com/",
-        )
+        raise HTTPException(status_code=400, detail="Webhook URL cannot be empty when delivery is active")
+
+    explicit_type = (req.channel_type or "").strip().lower()
+    if explicit_type and explicit_type not in ("pumble", "slack", "generic_webhook"):
+        raise HTTPException(status_code=400, detail="Invalid channel_type. Must be pumble, slack, or generic_webhook")
+
+    inferred_type = explicit_type or (
+        "slack" if webhook.startswith("https://hooks.slack.com/")
+        else ("pumble" if webhook.startswith("https://api.pumble.com/") else "pumble")
+    )
+
+    if webhook:
+        if inferred_type == "pumble" and not webhook.startswith("https://api.pumble.com/"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Pumble webhook URL format. Must start with https://api.pumble.com/",
+            )
+        if inferred_type == "slack" and not webhook.startswith("https://hooks.slack.com/"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid Slack webhook URL format. Must start with https://hooks.slack.com/",
+            )
+        if inferred_type == "generic_webhook" and not webhook.startswith("https://"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid webhook URL format. Must start with https://",
+            )
 
     saved = storage.save_tenant_delivery_config(
         tenant_id=tenant_id,
@@ -2556,6 +2582,11 @@ def save_delivery_config_endpoint(
         channel_name=req.channel_name.strip() or "#competitive-intelligence",
         is_active=req.is_active,
         delivery_cadence=(req.delivery_cadence or "daily").strip() or "daily",
+        channel_type=inferred_type,
+        webhook_url=webhook,
+        pumble_channel_id=req.pumble_channel_id,
+        pumble_api_key_encrypted=req.pumble_api_key,
+        inbound_enabled=req.inbound_enabled,
     )
     return {"status": "saved", "delivery_config": saved}
 

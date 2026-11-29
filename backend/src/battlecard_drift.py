@@ -270,3 +270,104 @@ class DriftDetector:
             }
 
         return {"drift_type": "stable"}
+
+    def detect_drift_from_field_and_crm(self, company_name: str) -> List[Dict[str, Any]]:
+        """
+        Evaluate active competitor claims against tenant-scoped CRM win/loss
+        metrics and Customer Voice / Pumble field themes.
+        Emits deduplicated claim_drift_alerts without overwriting published battlecards.
+        """
+        cname = str(company_name or "").strip()
+        if not cname:
+            return []
+
+        claims = battlecard_storage.get_claims(
+            tenant_id=self.tenant_id,
+            company_name=cname,
+            status="active",
+        )
+        if not claims:
+            return []
+
+        try:
+            from . import batch2_storage, crm_intelligence_service
+            crm_metrics = crm_intelligence_service.compute_competitor_win_loss(self.tenant_id, cname)
+            themes = batch2_storage.list_feedback_themes(self.tenant_id, company_name=cname) or []
+        except Exception as e:
+            logger.warning(f"Field/CRM drift evaluation skipped for {cname}: {e}")
+            return []
+
+        alerts_created: List[Dict[str, Any]] = []
+        decided = int(crm_metrics.get("decided_deals") or 0)
+        loss_rate = crm_metrics.get("loss_rate")
+        lost_arr = float(crm_metrics.get("lost_arr") or 0.0)
+        top_reasons = crm_metrics.get("top_loss_reasons") or []
+
+        neg_themes = [
+            t for t in themes
+            if t.get("category") in ("dislike", "product_complaint", "pricing_complaint", "onboarding_issue", "reason_for_switching")
+            and int(t.get("occurrence_count") or 0) >= 2
+        ]
+
+        for claim in claims:
+            ctype = str(claim.get("claim_type") or "").lower()
+            stmt_lower = str(claim.get("statement") or "").lower()
+
+            # 1. CRM win/loss contradiction against active where_we_win or pricing claims
+            if ctype in ("where_we_win", "pricing_comparison") and decided >= 2 and loss_rate is not None and loss_rate >= 60.0:
+                top_cat = top_reasons[0]["category"] if top_reasons else "Competitive Loss"
+                alert_dict = {
+                    "claim_id": claim["id"],
+                    "company_name": cname,
+                    "drift_type": "contradicted",
+                    "trigger_event_id": f"crm_drift:{cname}:{claim['id']}",
+                    "new_evidence_excerpt": (
+                        f"CRM shows {loss_rate}% loss rate across {decided} decided deals vs {cname} "
+                        f"(${lost_arr:,.0f} lost ARR; top reason: {top_cat})."
+                    ),
+                    "new_evidence_url": "",
+                    "suggested_update": {
+                        "statement": f"Re-evaluate claim under {loss_rate}% CRM loss rate vs {cname}",
+                        "reason": f"CRM deal outcomes contradict active '{ctype}' claim.",
+                        "fact_impact_act": {
+                            "fact": f"CRM recorded {crm_metrics.get('lost_deals', 0)}/{decided} losses to {cname} (${lost_arr:,.0f} ARR).",
+                            "impact": f"Active claim '{claim.get('statement', '')[:100]}' is not holding in live deals.",
+                            "act": f"Update battlecard positioning around {top_cat} and review recent lost deals.",
+                        },
+                        "confidence": "High",
+                    },
+                    "review_status": "pending",
+                }
+                saved_alert, is_new = battlecard_storage.save_claim_drift_alert(alert_dict, self.tenant_id)
+                if is_new:
+                    alerts_created.append(saved_alert)
+                continue
+
+            # 2. Field/Review negative theme contradicting positive/pricing claims
+            if ctype in ("where_we_win", "pricing_comparison", "proof_points"):
+                for nt in neg_themes:
+                    aspect_tokens = [tok for tok in re.findall(r"[a-z]{4,}", str(nt.get("aspect") or "").lower())]
+                    if any(tok in stmt_lower for tok in aspect_tokens):
+                        occ = int(nt.get("occurrence_count") or 0)
+                        alert_dict = {
+                            "claim_id": claim["id"],
+                            "company_name": cname,
+                            "drift_type": "contradicted",
+                            "trigger_event_id": f"voice_drift:{cname}:{claim['id']}:{nt.get('category')}",
+                            "new_evidence_excerpt": (
+                                f"Customer Voice / Field Intel recorded {occ} recurring '{nt.get('theme_title')}' mentions."
+                            ),
+                            "new_evidence_url": "",
+                            "suggested_update": {
+                                "statement": f"Verify claim against recurring '{nt.get('theme_title')}' feedback ({occ}x)",
+                                "reason": "Recurring field/review feedback challenges active claim.",
+                                "confidence": "Medium",
+                            },
+                            "review_status": "pending",
+                        }
+                        saved_alert, is_new = battlecard_storage.save_claim_drift_alert(alert_dict, self.tenant_id)
+                        if is_new:
+                            alerts_created.append(saved_alert)
+                        break
+
+        return alerts_created

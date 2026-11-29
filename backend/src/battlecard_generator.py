@@ -258,6 +258,9 @@ class BattlecardGenerator:
             "claim_ids": [c["id"] for c in rec_claims],
         })
 
+        # Step 7b: Enrich blocks with tenant-scoped CRM Win/Loss & Customer Voice themes
+        self._enrich_blocks_with_crm_and_voice(cname, block_records)
+
         # Step 8: Save Claims and Evidence to Storage
         for claim in extracted_claims:
             evidence_list = claim.pop("_evidence", [])
@@ -327,6 +330,84 @@ class BattlecardGenerator:
     # -----------------------------------------------------------------------
     # Section Builders with Strict Evidence Grounding & Fact->Impact->Act
     # -----------------------------------------------------------------------
+
+    def _enrich_blocks_with_crm_and_voice(
+        self,
+        company_name: str,
+        block_records: List[Dict[str, Any]],
+    ) -> None:
+        """
+        Enrich battlecard blocks with empirical CRM win/loss metrics and Customer Voice
+        themes when available (never fabricating data when empty).
+        """
+        try:
+            from . import batch2_storage, crm_intelligence_service
+            themes = batch2_storage.list_feedback_themes(self.tenant_id, company_name=company_name) or []
+            crm_metrics = crm_intelligence_service.compute_competitor_win_loss(self.tenant_id, company_name)
+        except Exception as e:
+            logger.warning(f"Skipping CRM/Voice battlecard enrichment for {company_name}: {e}")
+            return
+
+        by_key = {b["block_key"]: b for b in block_records}
+        decided = int(crm_metrics.get("decided_deals") or 0)
+        open_deals = int(crm_metrics.get("open_deals") or 0)
+
+        if decided > 0 or open_deals > 0:
+            if "where_they_win" in by_key and isinstance(by_key["where_they_win"].get("content"), dict):
+                by_key["where_they_win"]["content"]["crm_win_loss_summary"] = {
+                    "decided_deals": decided,
+                    "win_rate": crm_metrics.get("win_rate"),
+                    "loss_rate": crm_metrics.get("loss_rate"),
+                    "lost_arr": crm_metrics.get("lost_arr"),
+                    "top_loss_reasons": crm_metrics.get("top_loss_reasons", [])[:3],
+                }
+            if "where_we_win" in by_key and isinstance(by_key["where_we_win"].get("content"), dict) and int(crm_metrics.get("won_deals") or 0) > 0:
+                by_key["where_we_win"]["content"]["crm_win_proof"] = {
+                    "won_deals": crm_metrics.get("won_deals"),
+                    "won_arr": crm_metrics.get("won_arr"),
+                    "win_rate": crm_metrics.get("win_rate"),
+                }
+
+        neg_categories = {"dislike", "product_complaint", "pricing_complaint", "onboarding_issue", "reason_for_switching"}
+        neg_themes = [t for t in themes if t.get("category") in neg_categories]
+        pos_themes = [t for t in themes if t.get("category") in ("love", "reason_for_choosing_competitor")]
+
+        if "objections_responses" in by_key and isinstance(by_key["objections_responses"].get("content"), dict):
+            field_obj = []
+            for lr in crm_metrics.get("top_loss_reasons", [])[:3]:
+                field_obj.append({
+                    "source": "crm_deal",
+                    "aspect": lr.get("category"),
+                    "count": lr.get("count"),
+                    "lost_arr": lr.get("lost_arr"),
+                })
+            for nt in neg_themes[:3]:
+                field_obj.append({
+                    "source": "customer_voice",
+                    "theme": nt.get("theme_title"),
+                    "occurrence_count": nt.get("occurrence_count"),
+                    "quotes": nt.get("representative_quotes", [])[:2],
+                })
+            if field_obj:
+                by_key["objections_responses"]["content"]["field_and_crm_objections"] = field_obj
+
+        if "pricing_comparison" in by_key and isinstance(by_key["pricing_comparison"].get("content"), dict):
+            pricing_themes = [t for t in themes if "pric" in str(t.get("aspect") or t.get("category") or "").lower()]
+            if pricing_themes:
+                by_key["pricing_comparison"]["content"]["customer_voice_pricing_themes"] = [
+                    {
+                        "theme": pt.get("theme_title"),
+                        "occurrence_count": pt.get("occurrence_count"),
+                        "quotes": pt.get("representative_quotes", [])[:2],
+                    }
+                    for pt in pricing_themes[:3]
+                ]
+
+        if "proof_points" in by_key and isinstance(by_key["proof_points"].get("content"), dict) and pos_themes:
+            by_key["proof_points"]["content"]["customer_voice_themes"] = [
+                {"theme": pt.get("theme_title"), "occurrence_count": pt.get("occurrence_count")}
+                for pt in pos_themes[:3]
+            ]
 
     def _build_snapshot_positioning(
         self, company_name: str, profile: Dict[str, Any], events: List[Dict[str, Any]], target_company: str = "Our Company"

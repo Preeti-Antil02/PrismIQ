@@ -37,10 +37,16 @@ CREATE INDEX IF NOT EXISTS idx_tenant_tracked_tenant ON tenant_tracked_companies
 CREATE INDEX IF NOT EXISTS idx_tenant_tracked_company ON tenant_tracked_companies(company_name);
 CREATE INDEX IF NOT EXISTS idx_tenant_tracked_is_target ON tenant_tracked_companies(is_target);
 
--- 4. Tenant Delivery Configs Table (Per-Tenant Slack/Notification Routing)
+-- 4. Tenant Delivery Configs Table (Per-Tenant Pumble/Slack/Notification Routing)
 CREATE TABLE IF NOT EXISTS tenant_delivery_configs (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     tenant_id UUID UNIQUE NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    channel_type VARCHAR(30) NOT NULL DEFAULT 'pumble', -- 'pumble', 'slack', 'generic_webhook'
+    webhook_url TEXT,
+    channel_name VARCHAR(100),
+    pumble_channel_id VARCHAR(100),
+    pumble_api_key_encrypted TEXT,
+    inbound_enabled BOOLEAN NOT NULL DEFAULT FALSE,
     slack_webhook_url TEXT,
     slack_channel VARCHAR(100),
     delivery_cadence VARCHAR(50) NOT NULL DEFAULT 'daily', -- 'daily', 'weekly', 'realtime'
@@ -950,7 +956,9 @@ CREATE TABLE IF NOT EXISTS customer_feedback_records (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
     document_id UUID REFERENCES raw_documents(id) ON DELETE SET NULL,
-    company_name VARCHAR(255) NOT NULL REFERENCES companies(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+    company_name VARCHAR(255) NOT NULL,
+    raw_competitor_name VARCHAR(255),
+    canonical_company_name VARCHAR(255),
     feedback_channel VARCHAR(50) NOT NULL DEFAULT 'customer_review',
     category VARCHAR(50) NOT NULL,
     sentiment VARCHAR(20) NOT NULL DEFAULT 'neutral',
@@ -958,20 +966,29 @@ CREATE TABLE IF NOT EXISTS customer_feedback_records (
     aspect VARCHAR(100),
     customer_segment VARCHAR(100) DEFAULT 'general',
     publication_date VARCHAR(50),
+    content_hash VARCHAR(64),
+    external_id VARCHAR(255),
+    objection_summary TEXT,
+    confidence VARCHAR(20) DEFAULT 'Medium',
+    classification_source VARCHAR(30) DEFAULT 'regex',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_feedback_tenant_company ON customer_feedback_records(tenant_id, company_name);
+CREATE INDEX IF NOT EXISTS idx_feedback_canonical_comp ON customer_feedback_records(tenant_id, canonical_company_name);
 CREATE INDEX IF NOT EXISTS idx_feedback_category ON customer_feedback_records(category);
 CREATE INDEX IF NOT EXISTS idx_feedback_sentiment ON customer_feedback_records(sentiment);
 CREATE INDEX IF NOT EXISTS idx_feedback_channel ON customer_feedback_records(feedback_channel);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_feedback_tenant_content_hash ON customer_feedback_records(tenant_id, content_hash) WHERE content_hash IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_feedback_tenant_channel_ext ON customer_feedback_records(tenant_id, feedback_channel, external_id) WHERE external_id IS NOT NULL;
 
 -- 3. Customer Feedback Themes Table
 CREATE TABLE IF NOT EXISTS customer_feedback_themes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
-    company_name VARCHAR(255) NOT NULL REFERENCES companies(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+    company_name VARCHAR(255) NOT NULL,
     theme_title VARCHAR(255) NOT NULL,
+    aspect VARCHAR(100) DEFAULT 'General',
     category VARCHAR(50) NOT NULL,
     occurrence_count INTEGER NOT NULL DEFAULT 1,
     sample_size INTEGER NOT NULL DEFAULT 1,
@@ -986,6 +1003,56 @@ CREATE TABLE IF NOT EXISTS customer_feedback_themes (
 CREATE INDEX IF NOT EXISTS idx_feedback_themes_tenant_comp ON customer_feedback_themes(tenant_id, company_name);
 CREATE INDEX IF NOT EXISTS idx_feedback_themes_category ON customer_feedback_themes(category);
 CREATE INDEX IF NOT EXISTS idx_feedback_themes_opportunity ON customer_feedback_themes(is_competitive_opportunity);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_feedback_themes_tenant_comp_cat_aspect
+    ON customer_feedback_themes(tenant_id, company_name, category, COALESCE(aspect, 'General'));
+
+-- 3b. CRM Competitive Deals Table (Read-Only Attribution)
+CREATE TABLE IF NOT EXISTS crm_competitive_deals (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    crm_provider VARCHAR(30) NOT NULL DEFAULT 'csv',
+    external_deal_id VARCHAR(255) NOT NULL,
+    deal_name VARCHAR(255),
+    raw_competitor_name VARCHAR(255),
+    canonical_company_name VARCHAR(255),
+    outcome VARCHAR(20) NOT NULL,
+    deal_amount NUMERIC(14,2) NOT NULL DEFAULT 0,
+    currency VARCHAR(10) NOT NULL DEFAULT 'USD',
+    customer_segment VARCHAR(100) NOT NULL DEFAULT 'general',
+    loss_reason_category VARCHAR(100),
+    loss_reason_detail TEXT,
+    closed_at TIMESTAMPTZ,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_crm_deal_tenant_provider_ext UNIQUE (tenant_id, crm_provider, external_deal_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_crm_deals_tenant ON crm_competitive_deals(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_crm_deals_canonical_comp ON crm_competitive_deals(tenant_id, canonical_company_name);
+CREATE INDEX IF NOT EXISTS idx_crm_deals_outcome ON crm_competitive_deals(tenant_id, outcome);
+CREATE INDEX IF NOT EXISTS idx_crm_deals_closed_at ON crm_competitive_deals(closed_at DESC);
+
+-- 3c. Ingestion Jobs Table (Async Batch Processing)
+CREATE TABLE IF NOT EXISTS ingestion_jobs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    job_type VARCHAR(50) NOT NULL,
+    status VARCHAR(30) NOT NULL DEFAULT 'queued',
+    total_rows INTEGER NOT NULL DEFAULT 0,
+    processed_rows INTEGER NOT NULL DEFAULT 0,
+    duplicate_rows INTEGER NOT NULL DEFAULT 0,
+    failed_rows INTEGER NOT NULL DEFAULT 0,
+    error_summary JSONB NOT NULL DEFAULT '[]'::jsonb,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_tenant ON ingestion_jobs(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_status ON ingestion_jobs(tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_ingestion_jobs_created ON ingestion_jobs(created_at DESC);
 
 -- 4. Next Best Action Engine Table
 CREATE TABLE IF NOT EXISTS next_best_actions (

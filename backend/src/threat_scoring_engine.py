@@ -20,7 +20,7 @@ import math
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import batch2_storage, batch4_storage, battlecard_storage, storage
+from . import batch2_storage, batch4_storage, battlecard_storage, crm_intelligence_service, storage
 
 logger = logging.getLogger(__name__)
 
@@ -70,13 +70,14 @@ class ThreatScoringEngine:
         signals = self._get_competitor_signals(cname)
         claims = self._get_competitor_claims(cname)
         customer_feedbacks = self._get_competitor_customer_feedback(cname)
+        crm_metrics = crm_intelligence_service.compute_competitor_win_loss(self.tenant_id, cname)
 
         # 2. Evaluate individual factors
         f_product = self._eval_product_activity(signals, claims)
         f_hiring = self._eval_hiring_activity(signals)
         f_pricing = self._eval_pricing_movement(signals, claims)
         f_market = self._eval_market_activity(signals)
-        f_customer = self._eval_customer_evidence(customer_feedbacks)
+        f_customer = self._eval_customer_evidence(customer_feedbacks, crm_metrics=crm_metrics)
 
         factor_map = {
             "product_activity": f_product,
@@ -277,26 +278,72 @@ class ThreatScoringEngine:
             "supporting_evidence": evidence,
         }
 
-    def _eval_customer_evidence(self, feedbacks: List[Dict[str, Any]]) -> Dict[str, Any]:
-        if not feedbacks:
+    def _eval_customer_evidence(
+        self,
+        feedbacks: List[Dict[str, Any]],
+        crm_metrics: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        crm = crm_metrics or {}
+        crm_total = int(crm.get("total_deals") or 0)
+        if not feedbacks and crm_total == 0:
             return {"is_assessed": False, "raw_score": 0.0, "data_points_count": 0, "supporting_evidence": []}
 
-        # Feedback expressing friction or competitor preference increases threat
-        negative_or_objection = [
-            f for f in feedbacks
-            if str(f.get("sentiment", "")).lower() in ("negative", "critical", "mixed")
-            or str(f.get("category", "")).lower() in ("objection", "pricing", "missing_feature")
-        ]
-        ratio = len(negative_or_objection) / len(feedbacks)
-        score = min(100.0, ratio * 70.0 + len(feedbacks) * 5.0)
+        evidence: List[Dict[str, Any]] = []
+        fb_score = 0.0
+        neg_count = 0
+        if feedbacks:
+            negative_or_objection = [
+                f for f in feedbacks
+                if str(f.get("sentiment", "")).lower() in ("negative", "critical", "mixed")
+                or str(f.get("category", "")).lower() in (
+                    "objection", "pricing", "missing_feature", "pricing_complaint",
+                    "product_complaint", "reason_for_switching", "reason_for_choosing_competitor",
+                )
+            ]
+            neg_count = len(negative_or_objection)
+            ratio = neg_count / len(feedbacks)
+            fb_score = min(100.0, ratio * 70.0 + len(feedbacks) * 5.0)
+            evidence.extend([
+                {
+                    "type": "customer_feedback",
+                    "id": f.get("id"),
+                    "summary": str(f.get("raw_quote") or f.get("feedback_text") or "")[:100],
+                }
+                for f in feedbacks[:4]
+            ])
 
-        evidence = [{"type": "customer_feedback", "id": f.get("id"), "summary": f.get("feedback_text", "")[:100]} for f in feedbacks[:5]]
+        crm_score = 0.0
+        if crm_total > 0:
+            loss_rate = float(crm.get("loss_rate") or 0.0)
+            lost_arr = float(crm.get("lost_arr") or 0.0)
+            open_arr = float(crm.get("open_pipeline_at_risk") or 0.0)
+            crm_score = min(100.0, loss_rate * 0.65 + min(35.0, (lost_arr + open_arr * 0.5) / 10000.0))
+            evidence.append({
+                "type": "crm_win_loss",
+                "summary": (
+                    f"{crm.get('lost_deals', 0)}/{crm.get('decided_deals', 0)} lost deals "
+                    f"(${lost_arr:,.0f} lost ARR, ${open_arr:,.0f} open at risk)"
+                ),
+            })
+
+        if feedbacks and crm_total > 0:
+            score = round(0.6 * crm_score + 0.4 * fb_score, 2)
+        elif crm_total > 0:
+            score = round(crm_score, 2)
+        else:
+            score = round(fb_score, 2)
+
+        parts = []
+        if feedbacks:
+            parts.append(f"{len(feedbacks)} feedback records ({neg_count} objections/frictions)")
+        if crm_total > 0:
+            parts.append(f"{crm_total} CRM deals (loss rate {crm.get('loss_rate')}%, ${float(crm.get('lost_arr') or 0):,.0f} lost ARR)")
 
         return {
             "is_assessed": True,
             "raw_score": score,
-            "data_points_count": len(feedbacks),
-            "explanation": f"Customer evidence includes {len(feedbacks)} direct feedback records ({len(negative_or_objection)} competitive objections/frictions).",
+            "data_points_count": len(feedbacks) + crm_total,
+            "explanation": "Customer & pipeline evidence includes " + " and ".join(parts) + ".",
             "supporting_evidence": evidence,
         }
 

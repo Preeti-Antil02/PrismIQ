@@ -469,7 +469,53 @@ def build_competitor_index(
     return index
 
 
-def run(findings: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _build_field_and_pipeline_reality_check(tenant_id: str) -> Optional[Dict[str, Any]]:
+    """
+    Build a tenant-scoped rollup of CRM win/loss pressure and recurring
+    Pumble/review themes for executive briefs and Pumble digests.
+    """
+    try:
+        from . import batch2_storage, crm_intelligence_service
+        crm_summary = crm_intelligence_service.compute_win_loss_summary(tenant_id)
+        themes = batch2_storage.list_feedback_themes(tenant_id) or []
+    except Exception as e:
+        logger.warning(f"Field/pipeline reality check skipped for {tenant_id}: {e}")
+        return None
+
+    top_crm = [
+        {
+            "competitor": c.get("competitor_name"),
+            "win_rate": c.get("win_rate"),
+            "lost_deals": c.get("lost_deals"),
+            "lost_arr": c.get("lost_arr"),
+            "top_reason": (c.get("top_loss_reasons") or [{}])[0].get("category"),
+        }
+        for c in (crm_summary.get("competitors") or [])[:3]
+        if int(c.get("lost_deals") or 0) > 0 or int(c.get("open_deals") or 0) > 0
+    ]
+    top_themes = [
+        {
+            "company": t.get("company_name"),
+            "theme": t.get("theme_title"),
+            "occurrence_count": t.get("occurrence_count"),
+        }
+        for t in themes[:3]
+    ]
+    if not top_crm and not top_themes:
+        return None
+
+    return {
+        "total_lost_arr": crm_summary.get("total_lost_arr", 0.0),
+        "overall_win_rate": crm_summary.get("overall_win_rate"),
+        "top_crm_pressures": top_crm,
+        "top_field_themes": top_themes,
+    }
+
+
+def run(
+    findings: List[Dict[str, Any]],
+    tenant_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Execute the Synthesis Agent:
     1. Enriches each finding with Theme and Corroboration metrics.
@@ -534,9 +580,14 @@ def run(findings: List[Dict[str, Any]]) -> Dict[str, Any]:
         ],
     }
 
-    return {
+    result = {
         "themes": theme_synthesis,
         "executive_summary": executive_summary,
         "competitor_index": competitor_index,
         "enriched_findings": enriched_findings,
     }
+    if tenant_id:
+        reality_check = _build_field_and_pipeline_reality_check(str(tenant_id).strip())
+        if reality_check:
+            result["field_and_pipeline_reality_check"] = reality_check
+    return result

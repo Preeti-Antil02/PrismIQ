@@ -2741,6 +2741,21 @@ def get_prior_research_activity(
     return None
 
 
+def _infer_channel_type(webhook_url: str, explicit_channel_type: Optional[str] = None) -> str:
+    """Infer delivery channel_type from explicit value or webhook URL."""
+    ct = (explicit_channel_type or "").strip().lower()
+    if ct in ("pumble", "slack", "generic_webhook"):
+        return ct
+    url = (webhook_url or "").strip().lower()
+    if url.startswith("https://hooks.slack.com/"):
+        return "slack"
+    if url.startswith("https://api.pumble.com/"):
+        return "pumble"
+    if url.startswith("https://"):
+        return "generic_webhook"
+    return "pumble"
+
+
 def _normalize_delivery_config_payload(
     tid: str,
     slack_webhook_url: str,
@@ -2748,26 +2763,39 @@ def _normalize_delivery_config_payload(
     is_active: bool,
     delivery_cadence: str,
     updated_at: Optional[str],
+    channel_type: Optional[str] = None,
+    webhook_url: Optional[str] = None,
+    pumble_channel_id: Optional[str] = None,
+    pumble_api_key_encrypted: Optional[str] = None,
+    inbound_enabled: bool = False,
 ) -> Dict[str, Any]:
-    """Build consistent delivery config shape supporting both snake_case aliases."""
+    """Build consistent delivery config shape supporting Pumble, Slack, and backward-compatible aliases."""
+    effective_url = (webhook_url if webhook_url is not None else slack_webhook_url or "").strip()
+    inferred_type = _infer_channel_type(effective_url, channel_type)
     chan = (channel_name or "").strip() or "#competitive-intelligence"
     active = bool(is_active)
     cadence = (delivery_cadence or "").strip() or "daily"
     return {
         "tenant_id": tid,
-        "slack_webhook_url": (slack_webhook_url or "").strip(),
+        "channel_type": inferred_type,
+        "webhook_url": effective_url,
+        "slack_webhook_url": effective_url,
         "channel_name": chan,
         "slack_channel": chan,
         "delivery_cadence": cadence,
         "is_active": active,
         "is_enabled": active,
+        "pumble_channel_id": (pumble_channel_id or "").strip() or None,
+        "pumble_api_key_configured": bool((pumble_api_key_encrypted or "").strip()),
+        "pumble_api_key_encrypted": (pumble_api_key_encrypted or "").strip() or None,
+        "inbound_enabled": bool(inbound_enabled),
         "email_status": "coming_soon",
         "updated_at": updated_at,
     }
 
 
 def get_tenant_delivery_config(tenant_id: str) -> Dict[str, Any]:
-    """Fetch delivery configuration (Slack alerts, email digest) for tenant."""
+    """Fetch delivery configuration (Pumble/Slack alerts, inbound config) for tenant."""
     tid = str(tenant_id).strip()
     default_cfg = _normalize_delivery_config_payload(
         tid=tid,
@@ -2776,6 +2804,7 @@ def get_tenant_delivery_config(tenant_id: str) -> Dict[str, Any]:
         is_active=False,
         delivery_cadence="daily",
         updated_at=None,
+        channel_type="pumble",
     )
     if not is_test_environment():
         try:
@@ -2783,7 +2812,8 @@ def get_tenant_delivery_config(tenant_id: str) -> Dict[str, Any]:
                 if not isinstance(cur, MockCursor):
                     if is_dry_run():
                         cur.execute("""
-                            SELECT slack_channel, is_enabled, delivery_cadence, updated_at
+                            SELECT COALESCE(channel_name, slack_channel), is_enabled, delivery_cadence,
+                                   updated_at, COALESCE(channel_type, 'pumble'), pumble_channel_id, inbound_enabled
                             FROM tenant_delivery_configs
                             WHERE tenant_id = %s;
                         """, (tid,))
@@ -2796,10 +2826,18 @@ def get_tenant_delivery_config(tenant_id: str) -> Dict[str, Any]:
                                 is_active=bool(row[1]) if row[1] is not None else True,
                                 delivery_cadence=row[2] or "daily",
                                 updated_at=row[3].isoformat() if row[3] else None,
+                                channel_type=row[4] or "pumble",
+                                pumble_channel_id=row[5],
+                                pumble_api_key_encrypted=None,
+                                inbound_enabled=bool(row[6]) if row[6] is not None else False,
                             )
                     else:
                         cur.execute("""
-                            SELECT slack_webhook_url, slack_channel, is_enabled, delivery_cadence, updated_at
+                            SELECT COALESCE(webhook_url, slack_webhook_url),
+                                   COALESCE(channel_name, slack_channel),
+                                   is_enabled, delivery_cadence, updated_at,
+                                   COALESCE(channel_type, 'pumble'),
+                                   pumble_channel_id, pumble_api_key_encrypted, inbound_enabled
                             FROM tenant_delivery_configs
                             WHERE tenant_id = %s;
                         """, (tid,))
@@ -2812,6 +2850,11 @@ def get_tenant_delivery_config(tenant_id: str) -> Dict[str, Any]:
                                 is_active=bool(row[2]) if row[2] is not None else True,
                                 delivery_cadence=row[3] or "daily",
                                 updated_at=row[4].isoformat() if row[4] else None,
+                                channel_type=row[5] or "pumble",
+                                webhook_url=row[0] or "",
+                                pumble_channel_id=row[6],
+                                pumble_api_key_encrypted=row[7],
+                                inbound_enabled=bool(row[8]) if row[8] is not None else False,
                             )
         except Exception as e:
             if is_dry_run():
@@ -2826,13 +2869,19 @@ def get_tenant_delivery_config(tenant_id: str) -> Dict[str, Any]:
                 with open(cfg_file, "r", encoding="utf-8") as f:
                     raw = json.load(f)
                 if isinstance(raw, dict):
+                    url_val = raw.get("webhook_url") or raw.get("slack_webhook_url") or ""
                     return _normalize_delivery_config_payload(
                         tid=tid,
-                        slack_webhook_url=raw.get("slack_webhook_url", ""),
-                        channel_name=raw.get("slack_channel") or raw.get("channel_name") or "#competitive-intelligence",
+                        slack_webhook_url=url_val,
+                        channel_name=raw.get("channel_name") or raw.get("slack_channel") or "#competitive-intelligence",
                         is_active=raw.get("is_enabled", raw.get("is_active", False)),
                         delivery_cadence=raw.get("delivery_cadence", "daily"),
                         updated_at=raw.get("updated_at"),
+                        channel_type=raw.get("channel_type"),
+                        webhook_url=url_val,
+                        pumble_channel_id=raw.get("pumble_channel_id"),
+                        pumble_api_key_encrypted=raw.get("pumble_api_key_encrypted"),
+                        inbound_enabled=bool(raw.get("inbound_enabled", False)),
                     )
             except Exception as e:
                 logger.warning(f"Failed to read local delivery config for {tid}: {e}")
@@ -2842,15 +2891,21 @@ def get_tenant_delivery_config(tenant_id: str) -> Dict[str, Any]:
 
 def save_tenant_delivery_config(
     tenant_id: str,
-    slack_webhook_url: str,
+    slack_webhook_url: str = "",
     channel_name: str = "#competitive-intelligence",
     is_active: bool = True,
     delivery_cadence: str = "daily",
+    channel_type: Optional[str] = None,
+    webhook_url: Optional[str] = None,
+    pumble_channel_id: Optional[str] = None,
+    pumble_api_key_encrypted: Optional[str] = None,
+    inbound_enabled: bool = False,
 ) -> Dict[str, Any]:
     """Upsert delivery configuration for tenant under RLS with local tenant-scoped persistence."""
     tid = str(tenant_id).strip()
-    url = str(slack_webhook_url).strip()
+    url = str(webhook_url if webhook_url is not None else slack_webhook_url).strip()
     chan = str(channel_name).strip() or "#competitive-intelligence"
+    ctype = _infer_channel_type(url, channel_type)
     now_dt = datetime.now(timezone.utc)
     if is_dry_run():
         return _normalize_delivery_config_payload(
@@ -2860,6 +2915,11 @@ def save_tenant_delivery_config(
             is_active=is_active,
             delivery_cadence=delivery_cadence,
             updated_at=now_dt.isoformat(),
+            channel_type=ctype,
+            webhook_url=url,
+            pumble_channel_id=pumble_channel_id,
+            pumble_api_key_encrypted=None,
+            inbound_enabled=inbound_enabled,
         )
 
     saved_payload = _normalize_delivery_config_payload(
@@ -2869,6 +2929,11 @@ def save_tenant_delivery_config(
         is_active=is_active,
         delivery_cadence=delivery_cadence,
         updated_at=now_dt.isoformat(),
+        channel_type=ctype,
+        webhook_url=url,
+        pumble_channel_id=pumble_channel_id,
+        pumble_api_key_encrypted=pumble_api_key_encrypted,
+        inbound_enabled=inbound_enabled,
     )
 
     if not is_test_environment() and is_live_write_permitted():
@@ -2878,25 +2943,45 @@ def save_tenant_delivery_config(
                     ensure_tenant_user_exists(cur, tid)
                     cur.execute("""
                         INSERT INTO tenant_delivery_configs (
-                            tenant_id, slack_webhook_url, slack_channel, is_enabled, delivery_cadence, updated_at
-                        ) VALUES (%s, %s, %s, %s, %s, NOW())
+                            tenant_id, channel_type, webhook_url, channel_name,
+                            pumble_channel_id, pumble_api_key_encrypted, inbound_enabled,
+                            slack_webhook_url, slack_channel, is_enabled, delivery_cadence, updated_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                         ON CONFLICT (tenant_id) DO UPDATE SET
+                            channel_type = EXCLUDED.channel_type,
+                            webhook_url = EXCLUDED.webhook_url,
+                            channel_name = EXCLUDED.channel_name,
+                            pumble_channel_id = COALESCE(EXCLUDED.pumble_channel_id, tenant_delivery_configs.pumble_channel_id),
+                            pumble_api_key_encrypted = COALESCE(EXCLUDED.pumble_api_key_encrypted, tenant_delivery_configs.pumble_api_key_encrypted),
+                            inbound_enabled = EXCLUDED.inbound_enabled,
                             slack_webhook_url = EXCLUDED.slack_webhook_url,
                             slack_channel = EXCLUDED.slack_channel,
                             is_enabled = EXCLUDED.is_enabled,
                             delivery_cadence = EXCLUDED.delivery_cadence,
                             updated_at = NOW()
-                        RETURNING tenant_id, slack_webhook_url, slack_channel, is_enabled, delivery_cadence, updated_at;
-                    """, (tid, url, chan, is_active, delivery_cadence))
+                        RETURNING tenant_id, channel_type, webhook_url, channel_name, is_enabled, delivery_cadence,
+                                  pumble_channel_id, pumble_api_key_encrypted, inbound_enabled, updated_at;
+                    """, (
+                        tid, ctype, url, chan,
+                        saved_payload["pumble_channel_id"],
+                        saved_payload["pumble_api_key_encrypted"],
+                        bool(inbound_enabled),
+                        url, chan, is_active, delivery_cadence,
+                    ))
                     row = cur.fetchone()
                     if row:
                         saved_payload = _normalize_delivery_config_payload(
                             tid=str(row[0]),
-                            slack_webhook_url=row[1] or "",
-                            channel_name=row[2] or chan,
-                            is_active=bool(row[3]) if row[3] is not None else True,
-                            delivery_cadence=row[4] or delivery_cadence,
-                            updated_at=row[5].isoformat() if row[5] else now_dt.isoformat(),
+                            slack_webhook_url=row[2] or "",
+                            channel_name=row[3] or chan,
+                            is_active=bool(row[4]) if row[4] is not None else True,
+                            delivery_cadence=row[5] or delivery_cadence,
+                            updated_at=row[9].isoformat() if row[9] else now_dt.isoformat(),
+                            channel_type=row[1] or ctype,
+                            webhook_url=row[2] or "",
+                            pumble_channel_id=row[6],
+                            pumble_api_key_encrypted=row[7],
+                            inbound_enabled=bool(row[8]) if row[8] is not None else False,
                         )
         except Exception as e:
             logger.warning(f"Failed to save delivery config to Postgres, persisting locally: {e}")

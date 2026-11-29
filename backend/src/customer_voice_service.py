@@ -12,7 +12,16 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import batch2_storage
 from . import battlecard_storage
+from . import pii_sanitizer
+from . import storage
 from .battlecard_drift import DriftDetector
+from .emerging_competitor_service import EmergingCompetitorService, normalize_company_name
+from .voice_classifier import (
+    CANONICAL_CATEGORIES,
+    ClassificationProvider,
+    RegexFallbackProvider,
+    get_voice_classifier,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,72 +54,338 @@ class CustomerVoiceService:
     Orchestrates ingestion, classification, thematic aggregation, and competitive comparison.
     """
 
-    def __init__(self, tenant_id: str = "00000000-0000-0000-0000-000000000000"):
+    def __init__(
+        self,
+        tenant_id: str = "00000000-0000-0000-0000-000000000000",
+        classifier: Optional[ClassificationProvider] = None,
+    ):
         self.tenant_id = str(tenant_id).strip()
+        self.classifier = classifier or get_voice_classifier()
+
+    def _get_tracked_companies_lookup(self) -> Tuple[List[str], Dict[str, str], Optional[str]]:
+        """Return (tracked_names, {normalized_name: canonical_name}, target_company)."""
+        try:
+            rows = storage.get_tenant_tracked_companies(self.tenant_id) or []
+        except Exception:
+            rows = []
+        names: List[str] = []
+        lookup: Dict[str, str] = {}
+        target_name: Optional[str] = None
+        for r in rows:
+            cname = str(r.get("company_name") or "").strip()
+            if not cname:
+                continue
+            norm = normalize_company_name(cname)
+            if norm:
+                lookup[norm] = cname
+            if r.get("is_target"):
+                target_name = cname
+            else:
+                names.append(cname)
+        return names, lookup, target_name
+
+    def resolve_competitor_entity(
+        self,
+        raw_name: str,
+        tracked_lookup: Optional[Dict[str, str]] = None,
+    ) -> Tuple[str, Optional[str], bool]:
+        """
+        Resolve raw competitor name against tenant's tracked companies.
+        Returns (company_name, canonical_company_name_or_none, is_tracked).
+        """
+        clean = str(raw_name or "").strip()
+        if not clean:
+            return "Unknown", None, False
+        if tracked_lookup is None:
+            _, tracked_lookup, _ = self._get_tracked_companies_lookup()
+        norm = normalize_company_name(clean)
+        if norm and norm in tracked_lookup:
+            canonical = tracked_lookup[norm]
+            return canonical, canonical, True
+        return clean, None, False
 
     @classmethod
     def classify_statement(cls, text: str) -> Tuple[str, str, str]:
         """
-        Classify customer statement into (category, sentiment, aspect).
+        Deterministic fallback classification into (category, sentiment, aspect)
+        preserving canonical Customer Voice aspect labels.
         """
-        raw = text.strip()
-        lower = raw.lower()
-
-        # 1. Aspect extraction
+        category, sentiment, _ = RegexFallbackProvider.classify_statement_tuple(text)
+        lower = (text or "").strip().lower()
         detected_aspect = "General"
         for aspect, patterns in ASPECT_PATTERNS.items():
             if any(re.search(pat, lower) for pat in patterns):
                 detected_aspect = aspect
                 break
+        return category, sentiment, detected_aspect
 
-        # 2. Category & Sentiment extraction
-        # Reasons for switching / competitor choice
-        if re.search(r"\b(switch(ed|ing)? to|left for|chose|choose|migrat(ed|ing)? to|moved to|picked)\b", lower):
-            if any(w in lower for w in ["chose", "choose", "picked", "selected"]):
-                return "reason_for_choosing_competitor", "positive", detected_aspect
-            return "reason_for_switching", "negative", detected_aspect
+    def ingest_single_statement(
+        self,
+        raw_text: str,
+        default_company: Optional[str] = None,
+        feedback_channel: str = "field_intel",
+        customer_segment: str = "general",
+        publication_date: Optional[str] = None,
+        document_id: Optional[str] = None,
+        external_id: Optional[str] = None,
+        explicit_category: Optional[str] = None,
+        explicit_sentiment: Optional[str] = None,
+        explicit_aspect: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Synchronously sanitize, classify, resolve competitors, stage unknown competitors,
+        persist feedback record(s), and refresh themes for a single field/customer statement.
+        """
+        sanitized = pii_sanitizer.sanitize_text(str(raw_text or "").strip())["sanitized_text"]
+        if len(sanitized) < 5:
+            return {"records": [], "staged_candidates": [], "classification": None}
 
-        # Pricing complaints
-        if detected_aspect == "Pricing & Billing" and any(
-            w in lower for w in ["hike", "steep", "hidden", "overcharg", "unreasonable", "greedy", "ridiculous", "not worth", "expensive", "costly", "jumped"]
-        ):
-            return "pricing_complaint", "negative", detected_aspect
+        tracked_names, tracked_lookup, target_name = self._get_tracked_companies_lookup()
 
-        # Onboarding issues
-        if detected_aspect == "Onboarding & Setup" and any(
-            w in lower for w in ["steep", "difficult", "delay", "weeks", "months", "nightmare", "struggl", "headache", "confusing", "hard to set up"]
-        ):
-            return "onboarding_issue", "negative", detected_aspect
+        exp_cat = str(explicit_category or "").strip().lower()
+        if exp_cat in CANONICAL_CATEGORIES:
+            cls_result = {
+                "competitors_mentioned": [default_company.strip()] if default_company and default_company.strip() else [],
+                "category": exp_cat,
+                "aspect": str(explicit_aspect or "General").strip() or "General",
+                "sentiment": explicit_sentiment if explicit_sentiment in ("positive", "negative", "neutral") else "neutral",
+                "objection_summary": sanitized[:200],
+                "confidence": "High",
+                "classification_source": "manual",
+            }
+        else:
+            cls_result = self.classifier.classify_one(
+                text=sanitized,
+                default_company=default_company,
+                tracked_companies=tracked_names,
+            )
 
-        # Feature requests
-        if any(re.search(pat, lower) for pat in [
-            r"\bwish\b", r"\bfeature request\b", r"\bwould love if\b", r"\bplease add\b",
-            r"\bmissing\b", r"\bneed support for\b", r"\blacks?\b", r"\bhope they add\b"
-        ]):
-            return "feature_request", "neutral", detected_aspect
+        competitors = cls_result.get("competitors_mentioned") or []
+        if not competitors:
+            competitors = [default_company.strip()] if default_company and default_company.strip() else ["Unknown"]
 
-        # Product complaints (bugs, crashes, slowness)
-        if detected_aspect == "Product Stability & Bugs" or any(
-            w in lower for w in ["fail", "broken", "terrible", "awful", "sucks", "disappoint", "horrible", "unusable", "unreliable"]
-        ):
-            return "product_complaint", "negative", detected_aspect
+        emerging_svc = EmergingCompetitorService(self.tenant_id)
+        records_to_save: List[Dict[str, Any]] = []
+        staged_candidates: List[Dict[str, Any]] = []
 
-        # Love vs Dislike general
-        positive_patterns = [r"\blove\b", r"\bgreat\b", r"\bexcellent\b", r"\bbest\b", r"\bfantastic\b", r"\bamazing\b", r"\bsmooth\b", r"\bintuitive\b", r"(?<!un)helpful\b", r"\bsuperb\b"]
-        negative_patterns = [r"\bhate\b", r"\bbad\b", r"\bdislike\b", r"\bannoying\b", r"\bpoor\b", r"\bfrustrat", r"\bsubpar\b", r"\bmediocre\b", r"\bunhelpful\b", r"\bunresponsive\b", r"\bslow\b"]
+        for idx, raw_comp in enumerate(competitors):
+            comp_name, canonical_name, is_tracked = self.resolve_competitor_entity(raw_comp, tracked_lookup)
+            rec_ext_id = f"{external_id}:{idx}" if (external_id and len(competitors) > 1) else external_id
+            rec_id = str(uuid.uuid4())
 
-        pos_score = sum(1 for pat in positive_patterns if re.search(pat, lower))
-        neg_score = sum(1 for pat in negative_patterns if re.search(pat, lower))
+            records_to_save.append({
+                "id": rec_id,
+                "document_id": document_id,
+                "company_name": comp_name,
+                "raw_competitor_name": raw_comp,
+                "canonical_company_name": canonical_name,
+                "feedback_channel": feedback_channel,
+                "category": cls_result["category"],
+                "sentiment": cls_result["sentiment"],
+                "raw_quote": sanitized,
+                "aspect": cls_result["aspect"],
+                "customer_segment": customer_segment or "general",
+                "publication_date": publication_date,
+                "external_id": rec_ext_id,
+                "objection_summary": cls_result.get("objection_summary"),
+                "confidence": cls_result.get("confidence", "Medium"),
+                "classification_source": cls_result.get("classification_source", "regex"),
+            })
 
-        if pos_score > neg_score:
-            return "love", "positive", detected_aspect
-        elif neg_score > pos_score:
-            return "dislike", "negative", detected_aspect
+            if not is_tracked and (not target_name or normalize_company_name(raw_comp) != normalize_company_name(target_name)):
+                staged = emerging_svc.stage_unknown_competitor(
+                    company_name=raw_comp,
+                    source_type=feedback_channel,
+                    quote_summary=sanitized,
+                    source_id=rec_id,
+                )
+                if staged:
+                    staged_candidates.append(staged)
 
-        # Default fallback
-        if detected_aspect == "Pricing & Billing":
-            return "pricing_complaint", "negative", detected_aspect
-        return "dislike", "negative", detected_aspect
+        saved = batch2_storage.save_feedback_records(records_to_save, self.tenant_id)
+        for comp in {r["company_name"] for r in saved}:
+            self.aggregate_themes_for_company(comp)
+
+        return {
+            "records": saved,
+            "staged_candidates": staged_candidates,
+            "classification": cls_result,
+        }
+
+    def run_feedback_batch_job(
+        self,
+        rows: List[Dict[str, Any]],
+        default_company: str = "",
+        document_id: Optional[str] = None,
+        feedback_channel: str = "customer_review",
+        job_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Process bulk feedback rows in batches using the configured ClassificationProvider,
+        tracking progress in ingestion_jobs and recomputing themes once per company.
+        """
+        if job_id:
+            batch2_storage.update_ingestion_job(job_id=job_id, tenant_id=self.tenant_id, status="processing")
+
+        tracked_names, tracked_lookup, target_name = self._get_tracked_companies_lookup()
+        emerging_svc = EmergingCompetitorService(self.tenant_id)
+
+        prepared_rows: List[Dict[str, Any]] = []
+        to_classify_indices: List[int] = []
+        to_classify_payload: List[Dict[str, Any]] = []
+        failed_rows = 0
+        errors: List[str] = []
+
+        for idx, row in enumerate(rows):
+            raw_text = (
+                row.get("review")
+                or row.get("feedback")
+                or row.get("quote")
+                or row.get("comment")
+                or row.get("text")
+                or row.get("description")
+                or row.get("summary")
+                or ""
+            ).strip()
+
+            if not raw_text or len(raw_text) < 5:
+                failed_rows += 1
+                errors.append(f"Row {idx}: empty or too short")
+                continue
+
+            sanitized = pii_sanitizer.sanitize_text(raw_text)["sanitized_text"]
+            comp = (
+                row.get("company_name")
+                or row.get("company")
+                or row.get("competitor")
+                or default_company
+            ).strip()
+            exp_cat = str(row.get("category") or "").strip().lower()
+            exp_sent = str(row.get("sentiment") or "").strip().lower()
+            exp_aspect = str(row.get("aspect") or "").strip()
+
+            entry = {
+                "row": row,
+                "text": sanitized,
+                "default_comp": comp,
+                "explicit_category": exp_cat if exp_cat in CANONICAL_CATEGORIES else None,
+                "explicit_sentiment": exp_sent if exp_sent in ("positive", "negative", "neutral") else "neutral",
+                "explicit_aspect": exp_aspect or "General",
+            }
+            p_idx = len(prepared_rows)
+            prepared_rows.append(entry)
+
+            if not entry["explicit_category"]:
+                to_classify_indices.append(p_idx)
+                to_classify_payload.append({"text": sanitized, "default_company": comp})
+
+        if to_classify_payload:
+            classified_list = self.classifier.classify_batch(to_classify_payload, tracked_companies=tracked_names)
+            for p_idx, cls_res in zip(to_classify_indices, classified_list):
+                prepared_rows[p_idx]["classified"] = cls_res
+
+        records_to_save: List[Dict[str, Any]] = []
+        staged_candidates: List[Dict[str, Any]] = []
+
+        for entry in prepared_rows:
+            row = entry["row"]
+            sanitized = entry["text"]
+            date_str = (
+                row.get("publication_date")
+                or row.get("date")
+                or row.get("created_at")
+                or row.get("timestamp")
+                or ""
+            ).strip()
+            channel = (
+                row.get("feedback_channel")
+                or row.get("channel")
+                or row.get("source")
+                or feedback_channel
+            ).strip()
+            segment = (
+                row.get("customer_segment")
+                or row.get("segment")
+                or row.get("plan")
+                or "general"
+            ).strip()
+            ext_id = str(row.get("external_id") or "").strip() or None
+
+            if entry["explicit_category"]:
+                cls_res = {
+                    "competitors_mentioned": [entry["default_comp"]] if entry["default_comp"] else [],
+                    "category": entry["explicit_category"],
+                    "aspect": entry["explicit_aspect"],
+                    "sentiment": entry["explicit_sentiment"],
+                    "objection_summary": sanitized[:200],
+                    "confidence": "High",
+                    "classification_source": "manual",
+                }
+            else:
+                cls_res = entry.get("classified") or {}
+
+            comps = cls_res.get("competitors_mentioned") or (
+                [entry["default_comp"]] if entry["default_comp"] else ["Unknown"]
+            )
+            for c_idx, raw_comp in enumerate(comps):
+                comp_name, canonical_name, is_tracked = self.resolve_competitor_entity(raw_comp, tracked_lookup)
+                rec_id = str(uuid.uuid4())
+                rec_ext_id = f"{ext_id}:{c_idx}" if (ext_id and len(comps) > 1) else ext_id
+                records_to_save.append({
+                    "id": rec_id,
+                    "document_id": document_id,
+                    "company_name": comp_name,
+                    "raw_competitor_name": raw_comp,
+                    "canonical_company_name": canonical_name,
+                    "feedback_channel": channel,
+                    "category": cls_res.get("category", "dislike"),
+                    "sentiment": cls_res.get("sentiment", "negative"),
+                    "raw_quote": sanitized,
+                    "aspect": cls_res.get("aspect", "General"),
+                    "customer_segment": segment,
+                    "publication_date": date_str,
+                    "external_id": rec_ext_id,
+                    "objection_summary": cls_res.get("objection_summary"),
+                    "confidence": cls_res.get("confidence", "Medium"),
+                    "classification_source": cls_res.get("classification_source", "regex"),
+                })
+
+                if not is_tracked and (not target_name or normalize_company_name(raw_comp) != normalize_company_name(target_name)):
+                    staged = emerging_svc.stage_unknown_competitor(
+                        company_name=raw_comp,
+                        source_type=channel,
+                        quote_summary=sanitized,
+                        source_id=rec_id,
+                    )
+                    if staged:
+                        staged_candidates.append(staged)
+
+        saved = batch2_storage.save_feedback_records(records_to_save, self.tenant_id) if records_to_save else []
+        duplicate_rows = max(0, len(records_to_save) - len(saved))
+
+        for comp in {r["company_name"] for r in saved}:
+            self.aggregate_themes_for_company(comp)
+
+        final_status = "partial_failed" if (failed_rows > 0 and saved) else ("failed" if (failed_rows > 0 and not saved and len(rows) > 0) else "completed")
+        if job_id:
+            batch2_storage.update_ingestion_job(
+                job_id=job_id,
+                tenant_id=self.tenant_id,
+                status=final_status,
+                processed_rows=len(saved),
+                duplicate_rows=duplicate_rows,
+                failed_rows=failed_rows,
+                error_summary=errors[:20],
+            )
+
+        return {
+            "saved_records": saved,
+            "processed_rows": len(saved),
+            "duplicate_rows": duplicate_rows,
+            "failed_rows": failed_rows,
+            "staged_candidates": staged_candidates,
+            "status": final_status,
+        }
 
     def ingest_feedback_rows(
         self,
@@ -122,86 +397,13 @@ class CustomerVoiceService:
         """
         Process structured tabular feedback rows (from CSV, G2 exports, survey dumps).
         """
-        records_to_save: List[Dict[str, Any]] = []
-
-        for row in rows:
-            # Flexible column resolution
-            text = (
-                row.get("review")
-                or row.get("feedback")
-                or row.get("quote")
-                or row.get("comment")
-                or row.get("text")
-                or row.get("description")
-                or row.get("summary")
-                or ""
-            ).strip()
-
-            if not text or len(text) < 5:
-                continue
-
-            comp = (
-                row.get("company_name")
-                or row.get("company")
-                or row.get("competitor")
-                or default_company
-            ).strip()
-
-            date_str = (
-                row.get("publication_date")
-                or row.get("date")
-                or row.get("created_at")
-                or row.get("timestamp")
-                or ""
-            ).strip()
-
-            channel = (
-                row.get("feedback_channel")
-                or row.get("channel")
-                or row.get("source")
-                or feedback_channel
-            ).strip()
-
-            segment = (
-                row.get("customer_segment")
-                or row.get("segment")
-                or row.get("plan")
-                or "general"
-            ).strip()
-
-            # Override category/sentiment if explicit in row, else classify
-            explicit_category = str(row.get("category") or "").strip().lower()
-            explicit_sentiment = str(row.get("sentiment") or "").strip().lower()
-            explicit_aspect = str(row.get("aspect") or "").strip()
-
-            if explicit_category in CUSTOMER_VOICE_CATEGORIES:
-                category = explicit_category
-                sentiment = explicit_sentiment if explicit_sentiment in ("positive", "negative", "neutral") else "neutral"
-                aspect = explicit_aspect or "General"
-            else:
-                category, sentiment, aspect = self.classify_statement(text)
-
-            records_to_save.append({
-                "document_id": document_id,
-                "company_name": comp,
-                "feedback_channel": channel,
-                "category": category,
-                "sentiment": sentiment,
-                "raw_quote": text,
-                "aspect": aspect,
-                "customer_segment": segment,
-                "publication_date": date_str,
-            })
-
-        if records_to_save:
-            saved = batch2_storage.save_feedback_records(records_to_save, self.tenant_id)
-            # Recompute themes for affected companies
-            companies_affected = set(r["company_name"] for r in saved)
-            for c in companies_affected:
-                self.aggregate_themes_for_company(c)
-            return saved
-
-        return []
+        result = self.run_feedback_batch_job(
+            rows=rows,
+            default_company=default_company,
+            document_id=document_id,
+            feedback_channel=feedback_channel,
+        )
+        return result["saved_records"]
 
     def ingest_unstructured_text(
         self,

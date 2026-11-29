@@ -815,13 +815,13 @@ def synthesis_node(state: PipelineState) -> Dict[str, Any]:
     if not tenant_results:
         # Fallback for direct standalone node call with top-level findings
         findings = state.get("findings", [])
-        primary_synthesis = synthesis_agent.run(findings)
+        primary_synthesis = synthesis_agent.run(findings, tenant_id=state.get("tenant_id"))
         return {"synthesis": primary_synthesis}
 
     for tid, tdata in tenant_results.items():
         t0 = time.time()
         t_findings = tdata.get("findings", [])
-        t_synthesis = synthesis_agent.run(t_findings)
+        t_synthesis = synthesis_agent.run(t_findings, tenant_id=tid)
         tdata["synthesis"] = t_synthesis
         is_owner = (tid == owner_id or len(tenant_results) == 1)
         if is_owner or not primary_synthesis:
@@ -980,15 +980,18 @@ def resolve_tenant_webhook_url(
         owner_id = os.getenv("OWNER_TENANT_ID", "c8f13b91-46ef-4682-9975-f85764d8a12e")
 
     cfg = tenant_cfg or {}
-    tenant_url = (cfg.get("slack_webhook_url") or "").strip()
+    tenant_url = (cfg.get("webhook_url") or cfg.get("slack_webhook_url") or "").strip()
     if tenant_url:
         return tenant_url
 
     if str(tenant_id) == str(owner_id):
         state_dict = state or {}
-        state_url = (state_dict.get("slack_webhook_url") or "").strip()
+        state_url = (state_dict.get("webhook_url") or state_dict.get("slack_webhook_url") or "").strip()
         if state_url:
             return state_url
+        pumble_global = (getattr(config, "PUMBLE_WEBHOOK_URL", "") or "").strip()
+        if pumble_global:
+            return pumble_global
         global_url = (getattr(config, "SLACK_WEBHOOK_URL", "") or "").strip()
         if global_url:
             return global_url
@@ -1014,9 +1017,10 @@ def delivery_node(state: PipelineState) -> Dict[str, Any]:
     if not tenant_results:
         # Fallback for standalone node call
         synthesis = state.get("synthesis", {})
+        owner_cfg = tenant_cfg_map.get(owner_id) or {}
         webhook_url = resolve_tenant_webhook_url(
             tenant_id=owner_id,
-            tenant_cfg=tenant_cfg_map.get(owner_id),
+            tenant_cfg=owner_cfg,
             state=state,
             owner_id=owner_id,
         )
@@ -1027,6 +1031,7 @@ def delivery_node(state: PipelineState) -> Dict[str, Any]:
             trigger_mode=trigger_mode,
             cadence_name=cadence_name,
             webhook_url=webhook_url,
+            channel_type=owner_cfg.get("channel_type"),
         )
         return {
             "slack_digest": delivery_result.get("digest_text", ""),
@@ -1049,6 +1054,10 @@ def delivery_node(state: PipelineState) -> Dict[str, Any]:
         )
         is_owner = (tid == owner_id or len(tenant_results) == 1)
 
+        effective_channel_type = cfg.get("channel_type")
+        if not effective_channel_type and "slack_webhook_url" in cfg and "webhook_url" not in cfg:
+            effective_channel_type = "slack"
+
         t_delivery = delivery_agent.run(
             synthesis_or_findings=t_synthesis,
             supervisor_decisions=supervisor_decisions,
@@ -1056,6 +1065,7 @@ def delivery_node(state: PipelineState) -> Dict[str, Any]:
             trigger_mode=trigger_mode,
             cadence_name=cadence_name,
             webhook_url=webhook_url,
+            channel_type=effective_channel_type,
         )
 
         tdata["slack_digest"] = t_delivery.get("digest_text", "")

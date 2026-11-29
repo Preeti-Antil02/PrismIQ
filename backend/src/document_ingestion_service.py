@@ -13,6 +13,8 @@ import re
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import pii_sanitizer
+
 logger = logging.getLogger(__name__)
 
 # Max allowable file size: 15 MB
@@ -69,15 +71,49 @@ class DocumentIngestionService:
         meta["file_size_bytes"] = len(file_bytes)
 
         if format_key == "csv":
-            return cls.parse_csv(file_bytes, fname, source_type, meta)
+            result = cls.parse_csv(file_bytes, fname, source_type, meta)
         elif format_key == "pdf":
-            return cls.parse_pdf(file_bytes, fname, source_type, meta)
+            result = cls.parse_pdf(file_bytes, fname, source_type, meta)
         elif format_key == "docx":
-            return cls.parse_docx(file_bytes, fname, source_type, meta)
+            result = cls.parse_docx(file_bytes, fname, source_type, meta)
         elif format_key == "txt":
-            return cls.parse_txt(file_bytes, fname, source_type, meta)
+            result = cls.parse_txt(file_bytes, fname, source_type, meta)
         else:
             raise DocumentIngestionError(f"Unsupported format handler for: {format_key}")
+
+        return cls._sanitize_parsed_output(result)
+
+    @classmethod
+    def _sanitize_parsed_output(cls, parsed: Dict[str, Any]) -> Dict[str, Any]:
+        """Redact PII and secrets from extracted document text and tabular rows."""
+        raw_res = pii_sanitizer.sanitize_text(parsed.get("raw_content", ""))
+        total_redactions = raw_res["redactions_count"]
+        parsed["raw_content"] = raw_res["sanitized_text"]
+
+        sanitized_rows: List[Dict[str, Any]] = []
+        for row in parsed.get("parsed_records") or []:
+            if isinstance(row, dict):
+                clean_row = {}
+                for k, v in row.items():
+                    if isinstance(v, str) and v.strip():
+                        r_res = pii_sanitizer.sanitize_text(v)
+                        total_redactions += r_res["redactions_count"]
+                        clean_row[k] = r_res["sanitized_text"]
+                    else:
+                        clean_row[k] = v
+                sanitized_rows.append(clean_row)
+            else:
+                sanitized_rows.append(row)
+
+        if parsed.get("parsed_records"):
+            parsed["parsed_records"] = sanitized_rows
+
+        if total_redactions > 0:
+            meta = dict(parsed.get("metadata") or {})
+            meta["pii_redactions_count"] = total_redactions
+            parsed["metadata"] = meta
+
+        return parsed
 
     @classmethod
     def parse_direct_text(
@@ -94,18 +130,23 @@ class DocumentIngestionService:
         if len(cleaned) < 10:
             raise DocumentIngestionError("Input text too short (minimum 10 characters required).")
 
-        chash = cls.compute_content_hash(cleaned)
+        san_res = pii_sanitizer.sanitize_text(cleaned)
+        sanitized = san_res["sanitized_text"]
+
+        chash = cls.compute_content_hash(sanitized)
         meta = metadata or {}
         meta["title"] = title
-        meta["character_count"] = len(cleaned)
-        meta["word_count"] = len(cleaned.split())
+        meta["character_count"] = len(sanitized)
+        meta["word_count"] = len(sanitized.split())
+        if san_res["redactions_count"] > 0:
+            meta["pii_redactions_count"] = san_res["redactions_count"]
 
         return {
             "source_type": source_type,
             "file_format": "direct_input",
             "filename": title,
             "content_hash": chash,
-            "raw_content": cleaned,
+            "raw_content": sanitized,
             "metadata": meta,
             "parsed_records": [],
         }
