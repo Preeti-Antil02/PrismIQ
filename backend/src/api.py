@@ -2189,8 +2189,10 @@ def get_pipeline_status(
     """
     now = time.time()
     cached = _PIPELINE_STATUS_CACHE.get(tenant_id)
-    if cached and (now - cached[0] < 5.0):
-        return cached[1]
+    if cached:
+        cache_ttl = 1.0 if cached[1].get("is_active") else 5.0
+        if (now - cached[0]) < cache_ttl:
+            return cached[1]
 
     progress = storage.get_active_or_latest_run_progress(tenant_id)
     if not progress:

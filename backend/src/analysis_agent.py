@@ -460,7 +460,8 @@ def _call_groq(
 
             except Exception as e:
                 logger.debug(f"Attempt {attempt + 1} failed on {model}: {e}")
-                time.sleep(0.5)
+                if "429" in str(e) or "rate limit" in str(e).lower():
+                    time.sleep(0.5)
 
     logger.error("All Groq models exhausted. Marking event pending without synthetic fallback.")
     return {"why_it_matters": None, "confidence": "Low", "analysis_status": "pending_llm_rate_limited", "skip": True}
@@ -651,7 +652,8 @@ def _call_groq_batch(
                 break
             except Exception as e:
                 logger.debug(f"Batch attempt {attempt + 1} failed for {model}: {e}")
-                time.sleep(0.5)
+                if "429" in str(e) or "rate limit" in str(e).lower():
+                    time.sleep(0.5)
 
     # Fallback to individual calls for any signal not resolved in batch
     for sig in batch_signals:
@@ -705,13 +707,25 @@ def run(
         else:
             signals_needing_llm.append(signal)
 
-    # Process LLM-bound signals in batched chunks of 3-4 items
+    # Process LLM-bound signals in batched chunks of 4 items concurrently
     batch_analyses: Dict[str, Dict[str, Any]] = {}
     chunk_size = 4
-    for i in range(0, len(signals_needing_llm), chunk_size):
-        chunk = signals_needing_llm[i:i + chunk_size]
-        chunk_results = _call_groq_batch(chunk, target_company=target_company, competitors=competitors)
-        batch_analyses.update(chunk_results)
+    chunks = [signals_needing_llm[i:i + chunk_size] for i in range(0, len(signals_needing_llm), chunk_size)]
+    if len(chunks) <= 1:
+        for chunk in chunks:
+            batch_analyses.update(_call_groq_batch(chunk, target_company=target_company, competitors=competitors))
+    else:
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(chunks))) as executor:
+            futures = [
+                executor.submit(_call_groq_batch, chunk, target_company=target_company, competitors=competitors)
+                for chunk in chunks
+            ]
+            for fut in concurrent.futures.as_completed(futures):
+                try:
+                    batch_analyses.update(fut.result())
+                except Exception as e:
+                    logger.warning(f"Concurrent analysis batch failed: {e}")
 
     for signal in signals_needing_llm:
         eid = signal.get("event_id") or signal.get("id") or signal.get("url") or signal.get("title", "")

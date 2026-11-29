@@ -346,7 +346,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (!workspaceHydrated) return;
     refreshConfig();
     checkPipeline();
-    const pollMs = pipeline?.is_active ? 4000 : 15000;
+    const pollMs = pipeline?.is_active ? 1500 : 15000;
     const interval = setInterval(checkPipeline, pollMs);
     return () => clearInterval(interval);
   }, [workspaceHydrated, activeTenantId, refreshConfig, checkPipeline, pipeline?.is_active]);

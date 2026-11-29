@@ -27,9 +27,11 @@ PHASE 2 - PER-TENANT INTELLIGENCE (executed per active tenant):
      if no webhook is configured.
 """
 
+import concurrent.futures
 import logging
 import os
 import re
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -355,8 +357,9 @@ def monitoring_node(state: PipelineState) -> Dict[str, Any]:
         "cache_hits": 0,
     }
 
+    progress_lock = threading.Lock()
+    eligible_companies: List[str] = []
     for comp in ordered_companies:
-        # Enforce Phase 1 budget, 38 min cutoff, and 41 min hard stop
         phase1_elapsed = time.monotonic() - phase1_start_m
         if phase1_elapsed > phase1_budget_seconds and comp not in owner_tracked:
             logger.warning(
@@ -364,7 +367,6 @@ def monitoring_node(state: PipelineState) -> Dict[str, Any]:
                 f"Skipping company '{comp}' [skipped_budget]."
             )
             continue
-
         elapsed_overall = time.monotonic() - (state.get("pipeline_start_monotonic") or phase1_start_m)
         if elapsed_overall > 2280.0 and comp not in owner_tracked:
             logger.warning(f"Pipeline elapsed ({elapsed_overall:.1f}s) exceeded 38 min cutoff. Skipping company '{comp}'.")
@@ -372,84 +374,97 @@ def monitoring_node(state: PipelineState) -> Dict[str, Any]:
         if elapsed_overall > 2460.0:
             logger.error(f"Pipeline elapsed ({elapsed_overall:.1f}s) reached 41 min hard stop. Halting company sweep.")
             break
+        eligible_companies.append(comp)
 
-        comp_fetch_start = time.monotonic()
-        c_signals, c_health = monitoring_agent.fetch_company_signals(
-            comp,
+    def _fetch_one_company(comp_name: str):
+        t0 = time.monotonic()
+        sigs, hlth = monitoring_agent.fetch_company_signals(
+            comp_name,
             active_sources=pass1_sources,
-            days=45 if is_first_run else 30,
+            days=14 if is_first_run else 30,
         )
-        comp_fetch_dur = time.monotonic() - comp_fetch_start
-        phase_metrics["collection_seconds"] += comp_fetch_dur
-        if comp_fetch_dur > per_company_timeout_seconds:
-            logger.warning(f"Per-company timeout ({per_company_timeout_seconds}s) exceeded for '{comp}' ({comp_fetch_dur:.2f}s).")
+        return comp_name, sigs, hlth, time.monotonic() - t0
 
-        all_signals.extend(c_signals)
-        all_health.update(c_health)
-
-        # 1. Immediately persist cumulative raw signals for this tenant run
-        if all_signals and not storage.is_dry_run():
-            storage.save_signals(all_signals, filepath=state.get("signals_storage_path"), tenant_id=state.get("tenant_id"))
-
-        if c_signals:
-            # 2. Immediately run noise suppression for this company
-            t_ns0 = time.monotonic()
-            noise_res = noise_suppressor.run(c_signals)
-            phase_metrics["noise_suppression_seconds"] += (time.monotonic() - t_ns0)
-            phase_metrics["candidate_signals_verified"] += len(c_signals)
-            
+    max_workers = min(max(len(eligible_companies), 1), 5)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(_fetch_one_company, c) for c in eligible_companies]
+        for fut in concurrent.futures.as_completed(futures):
             try:
-                from src.relevance_verifier import get_relevance_verifier_metrics
-                rv_m = get_relevance_verifier_metrics()
-                phase_metrics["db_lookups"] += rv_m.get("db_lookups", 0)
-                phase_metrics["cache_hits"] += rv_m.get("cache_hits", 0)
-            except Exception:
-                pass
+                comp, c_signals, c_health, comp_fetch_dur = fut.result()
+            except Exception as e:
+                logger.warning(f"Parallel company signal fetch failed: {e}")
+                continue
 
-            c_kept = noise_res["kept_signals"]
-            all_kept_signals.extend(c_kept)
-            if not storage.is_dry_run():
-                storage.save_noise_decisions(noise_res.get("decisions", []))
+            if comp_fetch_dur > per_company_timeout_seconds:
+                logger.warning(f"Per-company timeout ({per_company_timeout_seconds}s) exceeded for '{comp}' ({comp_fetch_dur:.2f}s).")
 
-            # 3. Immediately consolidate events for this company & persist
-            if c_kept:
-                t_ec0 = time.monotonic()
-                c_events = event_consolidator.run(c_kept)
-                phase_metrics["consolidation_seconds"] += (time.monotonic() - t_ec0)
-                all_events.extend(c_events)
-                if all_events and not storage.is_dry_run():
-                    storage.save_events(all_events, filepath=state.get("events_storage_path"), tenant_id=state.get("tenant_id"))
+            c_kept: List[Dict[str, Any]] = []
+            c_decisions: List[Dict[str, Any]] = []
+            c_events: List[Dict[str, Any]] = []
+            t_ns_dur = 0.0
+            t_ec_dur = 0.0
+            if c_signals:
+                t_ns0 = time.monotonic()
+                noise_res = noise_suppressor.run(c_signals)
+                t_ns_dur = time.monotonic() - t_ns0
+                c_kept = noise_res.get("kept_signals", [])
+                c_decisions = noise_res.get("decisions", [])
+                if c_kept:
+                    t_ec0 = time.monotonic()
+                    c_events = event_consolidator.run(c_kept)
+                    t_ec_dur = time.monotonic() - t_ec0
 
-                # 4. Immediately run tenant analysis for any tenant tracking this company
-                for t in tenants:
-                    tid = t["tenant_id"]
-                    tracked = t.get("tracked_companies") or ([t.get("target_company")] + t.get("competitors", []))
-                    if is_event_tracked_by_tenant(comp, tracked):
-                        t_target = t.get("target_company", comp)
-                        t_comps = t.get("competitors", [])
-                        c_findings = analysis_agent.run(c_events, target_company=t_target, competitors=t_comps)
-                        if not storage.is_dry_run():
-                            storage.save_findings(c_findings, tenant_id=tid)
-                        progressive_findings.setdefault(tid, []).extend(c_findings)
+            with progress_lock:
+                phase_metrics["collection_seconds"] += comp_fetch_dur
+                phase_metrics["noise_suppression_seconds"] += t_ns_dur
+                phase_metrics["consolidation_seconds"] += t_ec_dur
+                phase_metrics["candidate_signals_verified"] += len(c_signals)
+                all_signals.extend(c_signals)
+                all_health.update(c_health)
+                if c_kept:
+                    all_kept_signals.extend(c_kept)
+                if c_events:
+                    all_events.extend(c_events)
+                if c_decisions and not storage.is_dry_run():
+                    storage.save_noise_decisions(c_decisions)
 
-                # Record first visible data timestamp on the first company with queryable rows
+                completed_names.append(comp)
+                msg = f"Fetching signals: {len(completed_names)} of {len(ordered_companies)} competitors complete"
                 if not storage.is_dry_run():
-                    storage.record_first_visible_data(run_id)
+                    storage.update_pipeline_progress(
+                        run_id,
+                        phase="fetching_signals",
+                        completed_companies=len(completed_names),
+                        completed_company_names=completed_names,
+                        current_company=comp,
+                        message=msg,
+                        source_health=all_health,
+                        signals_found=len(all_signals),
+                        events_found=len(all_events),
+                    )
 
-        completed_names.append(comp)
-        msg = f"Fetching signals: {len(completed_names)} of {len(ordered_companies)} competitors complete"
-        if not storage.is_dry_run():
+    if not storage.is_dry_run():
+        if all_signals:
+            storage.save_signals(all_signals, filepath=state.get("signals_storage_path"), tenant_id=state.get("tenant_id"))
+        if all_events:
+            storage.save_events(all_events, filepath=state.get("events_storage_path"), tenant_id=state.get("tenant_id"))
+            storage.record_first_visible_data(run_id)
+        if run_id:
             storage.update_pipeline_progress(
                 run_id,
-                phase="fetching_signals",
-                completed_companies=len(completed_names),
-                completed_company_names=completed_names,
-                current_company=comp,
-                message=msg,
-                source_health=all_health,
+                phase="consolidating_events",
+                message=f"Consolidated {len(all_signals)} signals into {len(all_events)} events",
                 signals_found=len(all_signals),
                 events_found=len(all_events),
             )
+
+    try:
+        from src.relevance_verifier import get_relevance_verifier_metrics
+        rv_m = get_relevance_verifier_metrics()
+        phase_metrics["db_lookups"] += rv_m.get("db_lookups", 0)
+        phase_metrics["cache_hits"] += rv_m.get("cache_hits", 0)
+    except Exception:
+        pass
 
     logger.info(
         f"[TIMING METRICS] Collection: {phase_metrics['collection_seconds']:.2f}s | "
@@ -458,64 +473,67 @@ def monitoring_node(state: PipelineState) -> Dict[str, Any]:
         f"Consolidation: {phase_metrics['consolidation_seconds']:.2f}s"
     )
 
-    # Pass 2: If first-ever run, execute deferred slower sources (pricing, research radar) in background
-    if is_first_run:
+    # Pass 2: If first-ever run, defer slower sources (pricing, research radar) to non-blocking background thread
+    if is_first_run and not storage.is_dry_run() and not storage.is_test_environment():
         deferred_sources = [s for s in active_sources if s in monitoring_agent.SLOW_SOURCES]
         if deferred_sources:
-            if not storage.is_dry_run():
-                storage.update_pipeline_progress(
-                    run_id,
-                    phase="background_research",
-                    message="Gathering pricing and research radar sweeps in background...",
-                )
-            for comp in ordered_companies:
-                if (time.time() - start_time) > PIPELINE_SAFETY_CEILING_SECONDS:
-                    break
-                def_sigs, def_health = monitoring_agent.fetch_company_signals(comp, active_sources=deferred_sources)
-                all_health.update(def_health)
-                if def_sigs:
-                    all_signals.extend(def_sigs)
-                    if not storage.is_dry_run():
-                        storage.save_signals(all_signals, tenant_id=state.get("tenant_id"))
-                    n_res = noise_suppressor.run(def_sigs)
-                    if not storage.is_dry_run():
-                        storage.save_noise_decisions(n_res.get("decisions", []))
-                    if n_res["kept_signals"]:
-                        def_events = event_consolidator.run(n_res["kept_signals"])
-                        all_events.extend(def_events)
-                        if not storage.is_dry_run():
-                            storage.save_events(all_events, tenant_id=state.get("tenant_id"))
-                        for t in tenants:
-                            tid = t["tenant_id"]
-                            tracked = t.get("tracked_companies") or ([t.get("target_company")] + t.get("competitors", []))
-                            if is_event_tracked_by_tenant(comp, tracked):
-                                t_target = t.get("target_company", comp)
-                                t_comps = t.get("competitors", [])
-                                def_findings = analysis_agent.run(def_events, target_company=t_target, competitors=t_comps)
-                                if not storage.is_dry_run():
-                                    storage.save_findings(def_findings, tenant_id=tid)
-                                progressive_findings.setdefault(tid, []).extend(def_findings)
+            tid_for_bg = state.get("tenant_id")
+            sig_path_bg = state.get("signals_storage_path")
+            evt_path_bg = state.get("events_storage_path")
+            bg_signals_base = list(all_signals)
+            bg_events_base = list(all_events)
 
-    # Phase 1: Ingest shared domain research items across active tenant topics
-    try:
-        scope = os.getenv("PIPELINE_SCOPE", "all").strip().lower()
-        if scope == "owner":
-            owner_topics = storage.get_tenant_research_topics(owner_id)
-            active_topics = [t["topic_label"] for t in owner_topics] if owner_topics else []
-        else:
-            active_topics = []
-            for t in tenants:
-                for top in t.get("topics", []):
-                    if top not in active_topics:
-                        active_topics.append(top)
-        topic_research_items = monitoring_agent.fetch_topic_research_items(
-            topics=active_topics if active_topics else None,
-            days=14,
-        )
-        if topic_research_items:
-            logger.info(f"Phase 1: Ingested {len(topic_research_items)} domain research items across active topics.")
-    except Exception as e:
-        logger.warning(f"Failed to fetch global topic research items: {e}")
+            def _bg_deferred_enrichment() -> None:
+                try:
+                    extra_sigs: List[Dict[str, Any]] = []
+                    extra_evts: List[Dict[str, Any]] = []
+                    for comp_bg in ordered_companies:
+                        def_sigs, _ = monitoring_agent.fetch_company_signals(comp_bg, active_sources=deferred_sources)
+                        if not def_sigs:
+                            continue
+                        extra_sigs.extend(def_sigs)
+                        n_res = noise_suppressor.run(def_sigs)
+                        storage.save_noise_decisions(n_res.get("decisions", []))
+                        if n_res["kept_signals"]:
+                            def_events = event_consolidator.run(n_res["kept_signals"])
+                            extra_evts.extend(def_events)
+                    if extra_sigs:
+                        storage.save_signals(bg_signals_base + extra_sigs, filepath=sig_path_bg, tenant_id=tid_for_bg)
+                    if extra_evts:
+                        storage.save_events(bg_events_base + extra_evts, filepath=evt_path_bg, tenant_id=tid_for_bg)
+                except Exception as bg_err:
+                    logger.warning(f"Background deferred source enrichment failed: {bg_err}")
+
+            threading.Thread(target=_bg_deferred_enrichment, daemon=True).start()
+
+    # Phase 1: Ingest shared domain research items across active tenant topics (non-blocking for interactive runs)
+    def _ingest_topic_research() -> None:
+        try:
+            scope = os.getenv("PIPELINE_SCOPE", "all").strip().lower()
+            if scope == "owner":
+                owner_topics = storage.get_tenant_research_topics(owner_id)
+                active_topics = [t["topic_label"] for t in owner_topics] if owner_topics else []
+            else:
+                active_topics = []
+                for t in tenants:
+                    for top in t.get("topics", []):
+                        if top not in active_topics:
+                            active_topics.append(top)
+            if not active_topics and state.get("tenant_id"):
+                return
+            topic_research_items = monitoring_agent.fetch_topic_research_items(
+                topics=active_topics if active_topics else None,
+                days=14,
+            )
+            if topic_research_items:
+                logger.info(f"Phase 1: Ingested {len(topic_research_items)} domain research items across active topics.")
+        except Exception as e:
+            logger.warning(f"Failed to fetch global topic research items: {e}")
+
+    if state.get("tenant_id") and not storage.is_dry_run() and not storage.is_test_environment():
+        threading.Thread(target=_ingest_topic_research, daemon=True).start()
+    else:
+        _ingest_topic_research()
 
     if state.get("tenant_id") and ordered_companies and not storage.is_dry_run():
         if all_signals:
@@ -642,6 +660,13 @@ def analysis_node(state: PipelineState) -> Dict[str, Any]:
     global_deadline = start_m + state.get("global_deadline_seconds", 2460.0)
     sec_per_finding = analysis_agent.get_measured_seconds_per_finding()
 
+    if run_id and not storage.is_dry_run():
+        storage.update_pipeline_progress(
+            run_id,
+            phase="analyzing",
+            message=f"Analyzing strategic impact across {len(events)} consolidated events...",
+        )
+
     # Startup availability probe for Groq cascade
     pipeline_errors = list(state.get("pipeline_errors") or [])
     if os.getenv("GROQ_API_KEY"):
@@ -691,6 +716,15 @@ def analysis_node(state: PipelineState) -> Dict[str, Any]:
                 f"({len(tenant_events)} events @ {sec_per_finding:.2f}s/finding) exceeds remaining budget {remaining:.1f}s."
             )
             continue
+
+        # Fast interactive sweep: prioritize top 20-25 highest-corroboration events so workspace unlocks quickly
+        event_cap = 20 if state.get("is_first_run") else 25
+        if state.get("tenant_id") and len(tenant_events) > event_cap:
+            tenant_events = sorted(
+                tenant_events,
+                key=lambda e: (int(e.get("corroboration_count") or 1), str(e.get("published_at") or "")),
+                reverse=True,
+            )[:event_cap]
 
         # If findings were already computed progressively for this tenant, reuse them
         if tid in progressive_findings and progressive_findings[tid]:

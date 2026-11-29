@@ -121,7 +121,7 @@ def _fetch_news_from_google_rss(
 
     try:
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=6) as resp:
             content = resp.read()
         root = ET.fromstring(content)
         items = root.findall(".//item")
@@ -284,7 +284,7 @@ def _fetch_news_from_currents(company: str, days: int = 7) -> List[Dict[str, Any
                 "apiKey": api_key.strip(),
             }
             try:
-                response = requests.get(url, params=params, timeout=10)
+                response = requests.get(url, params=params, timeout=6)
                 response.raise_for_status()
                 data = response.json()
                 articles = data.get("news", [])
@@ -356,10 +356,10 @@ def _fetch_github_events(company: str, days: int = 7) -> List[Dict[str, Any]]:
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
     try:
-        response = requests.get(url, headers=headers, params=params, timeout=10)
+        response = requests.get(url, headers=headers, params=params, timeout=6)
         if response.status_code == 404 and not org.endswith("s"):
             alt_url = f"https://api.github.com/orgs/{org}s/events"
-            alt_resp = requests.get(alt_url, headers=headers, params=params, timeout=10)
+            alt_resp = requests.get(alt_url, headers=headers, params=params, timeout=6)
             if alt_resp.status_code == 200:
                 response = alt_resp
         response.raise_for_status()
@@ -533,38 +533,56 @@ def _detect_ats_platform(company: str) -> Optional[Tuple[str, str]]:
     if not slug:
         return None
 
-    # 1. Probe Greenhouse
-    try:
-        gh_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
-        r = requests.get(gh_url, timeout=4)
-        if r.status_code == 200:
-            data = r.json()
-            if isinstance(data.get("jobs"), list) and len(data["jobs"]) > 0:
-                return ("greenhouse", slug)
-    except Exception:
-        pass
+    # Probe Greenhouse, Ashby, and Lever concurrently to avoid sequential 3x4s latency
+    def _probe_greenhouse() -> Optional[Tuple[str, str]]:
+        try:
+            gh_url = f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs"
+            r = requests.get(gh_url, timeout=3)
+            if r.status_code == 200:
+                data = r.json()
+                if isinstance(data.get("jobs"), list) and len(data["jobs"]) > 0:
+                    return ("greenhouse", slug)
+        except Exception:
+            pass
+        return None
 
-    # 2. Probe Ashby
-    try:
-        ashby_url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
-        r = requests.get(ashby_url, timeout=4)
-        if r.status_code == 200:
-            data = r.json()
-            if isinstance(data.get("jobs"), list) and len(data["jobs"]) > 0:
-                return ("ashby", slug)
-    except Exception:
-        pass
+    def _probe_ashby() -> Optional[Tuple[str, str]]:
+        try:
+            ashby_url = f"https://api.ashbyhq.com/posting-api/job-board/{slug}"
+            r = requests.get(ashby_url, timeout=3)
+            if r.status_code == 200:
+                data = r.json()
+                if isinstance(data.get("jobs"), list) and len(data["jobs"]) > 0:
+                    return ("ashby", slug)
+        except Exception:
+            pass
+        return None
 
-    # 3. Probe Lever
-    try:
-        lever_url = f"https://api.lever.co/v0/postings/{slug}?mode=json"
-        r = requests.get(lever_url, timeout=4)
-        if r.status_code == 200:
-            data = r.json()
-            if isinstance(data, list) and len(data) > 0:
-                return ("lever", slug)
-    except Exception:
-        pass
+    def _probe_lever() -> Optional[Tuple[str, str]]:
+        try:
+            lever_url = f"https://api.lever.co/v0/postings/{slug}?mode=json"
+            r = requests.get(lever_url, timeout=3)
+            if r.status_code == 200:
+                data = r.json()
+                if isinstance(data, list) and len(data) > 0:
+                    return ("lever", slug)
+        except Exception:
+            pass
+        return None
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
+        futures = [
+            executor.submit(_probe_greenhouse),
+            executor.submit(_probe_ashby),
+            executor.submit(_probe_lever),
+        ]
+        for fut in concurrent.futures.as_completed(futures):
+            try:
+                res = fut.result()
+                if res:
+                    return res
+            except Exception:
+                pass
 
     return None
 
@@ -575,7 +593,7 @@ def _fetch_greenhouse_jobs(board_slug: str, company: str, days: int = 7) -> List
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
     try:
-        response = requests.get(url, timeout=10)
+        response = requests.get(url, timeout=6)
         if response.status_code != 200:
             logger.warning(f"Greenhouse API returned status {response.status_code} for board '{board_slug}'")
             return []
@@ -631,7 +649,7 @@ def _fetch_lever_jobs(board_slug: str, company: str, days: int = 7) -> List[Dict
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
     try:
-        response = requests.get(url, timeout=10)
+        response = requests.get(url, timeout=6)
         if response.status_code != 200:
             logger.warning(f"Lever API returned status {response.status_code} for board '{board_slug}'")
             return []
@@ -684,7 +702,7 @@ def _fetch_ashby_jobs(board_slug: str, company: str, days: int = 7) -> List[Dict
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
     try:
-        response = requests.get(url, timeout=10)
+        response = requests.get(url, timeout=6)
         if response.status_code != 200:
             logger.warning(f"Ashby API returned status {response.status_code} for board '{board_slug}'")
             return []
@@ -864,7 +882,7 @@ def _fetch_arxiv_papers(company: str, days: int = 30) -> List[Dict[str, Any]]:
     headers = {"User-Agent": "PrismIQ-ResearchMonitor/1.0 (contact@prismiq.internal)"}
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
 
-    xml_text = _query_arxiv_with_resilience(url, headers=headers, context_label=company, timeout=25, max_retries=2)
+    xml_text = _query_arxiv_with_resilience(url, headers=headers, context_label=company, timeout=8, max_retries=1)
     if not xml_text:
         return []
 
@@ -1028,7 +1046,7 @@ def _fetch_blog_feed(
 
     t_http = time.monotonic()
     try:
-        response = requests.get(feed_url, headers=headers, timeout=10)
+        response = requests.get(feed_url, headers=headers, timeout=6)
         dur_http = time.monotonic() - t_http
         logger.info(f"[TIMING] HTTP blog feed call for '{company}' from '{feed_url}': status={response.status_code}, duration={dur_http:.2f}s")
         if response.status_code != 200:
@@ -1225,7 +1243,7 @@ def _fetch_arxiv_topic_papers(
     if seen_urls is not None:
         seen.update(_normalize_canonical_url(u) for u in list(seen) if u)
 
-    xml_text = _query_arxiv_with_resilience(url, headers=headers, context_label=f"topic '{topic_label}'", timeout=25, max_retries=2)
+    xml_text = _query_arxiv_with_resilience(url, headers=headers, context_label=f"topic '{topic_label}'", timeout=8, max_retries=1)
     if not xml_text:
         return []
 
