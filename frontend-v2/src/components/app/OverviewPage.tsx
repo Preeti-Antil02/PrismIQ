@@ -517,17 +517,20 @@ export function OverviewPage() {
                 const ctaLabel = idx === 0 ? "Take Action" : idx === 1 ? "Explore" : "View Insights";
                 return (
                   <div key={act.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
+                    <Link
+                      href="/app/actions"
+                      className="flex items-center gap-3 min-w-0 flex-1 group/action"
+                    >
                       <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${tint}`}>
                         <Icon className="w-4 h-4" />
                       </div>
                       <div className="min-w-0">
-                        <div className="text-sm font-bold text-[#0f172a] truncate">{act.title}</div>
+                        <div className="text-sm font-bold text-[#0f172a] truncate group-hover/action:text-[#5b4fe9] transition-colors">{act.title}</div>
                         <div className="text-xs text-[#64748b] truncate">
                           {act.department} · {act.priority}
                         </div>
                       </div>
-                    </div>
+                    </Link>
                     <button
                       type="button"
                       onClick={() => setSelectedAction(act)}
