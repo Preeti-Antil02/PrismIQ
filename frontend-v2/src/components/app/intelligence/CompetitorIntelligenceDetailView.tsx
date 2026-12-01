@@ -1362,7 +1362,7 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
               {/* Element 1: Sources */}
               <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 flex flex-col items-center justify-center text-center space-y-2 h-full">
                 <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center">
@@ -1377,21 +1377,6 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               <div className="p-4 rounded-2xl bg-teal-50/40 border border-teal-200/70 flex flex-col items-center justify-center text-center space-y-1 h-full">
                 <CircularGaugeDonut score={data.verification_and_confidence?.confidence_score ?? 84} />
                 <div className="text-[11px] font-bold text-zinc-700">Calibrated Confidence</div>
-              </div>
-
-              {/* Element 3: Inspect Evidence Button */}
-              <div className="p-3.5 rounded-2xl bg-purple-50/50 border border-purple-200/80 flex flex-col items-center justify-center text-center space-y-2 h-full">
-                <button
-                  type="button"
-                  onClick={handleInspectEvidence}
-                  className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-[#6e57dc] hover:bg-[#5842be] text-white text-xs font-bold rounded-xl shadow-xs transition-colors cursor-pointer"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  Inspect Dossier ↗
-                </button>
-                <span className="text-[10px] text-zinc-500 font-medium">
-                  Inspect verified primary sources & citations
-                </span>
               </div>
             </div>
           </div>
