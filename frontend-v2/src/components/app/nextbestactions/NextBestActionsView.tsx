@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Sparkles,
   Zap,
@@ -72,6 +73,16 @@ export function NextBestActionsView({
   const [loading, setLoading] = React.useState(true);
   const [isGenerating, setIsGenerating] = React.useState(false);
   const [actions, setActions] = React.useState<NextBestAction[]>([]);
+  const searchParams = useSearchParams();
+  const highlightedActionId = searchParams.get("action");
+
+  React.useEffect(() => {
+    if (!highlightedActionId || actions.length === 0) return;
+    const el = document.getElementById(`action-${highlightedActionId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightedActionId, actions.length]);
   const [error, setError] = React.useState<string | null>(null);
 
   // Filters
@@ -372,10 +383,17 @@ export function NextBestActionsView({
             const isAccepted = action.status === "accepted";
             const isCompleted = action.status === "completed";
 
+            const isHighlighted = highlightedActionId === action.id;
+
             return (
               <div
                 key={action.id}
-                className="p-6 rounded-2xl bg-white border border-[rgba(20,20,30,0.08)] shadow-xs hover:shadow-md transition-all space-y-4"
+                id={`action-${action.id}`}
+                className={`p-6 rounded-2xl bg-white border transition-all space-y-4 ${
+                  isHighlighted
+                    ? "border-[#5b4fe9] ring-2 ring-[#5b4fe9]/30 shadow-lg"
+                    : "border-[rgba(20,20,30,0.08)] shadow-xs hover:shadow-md"
+                }`}
               >
                 {/* Header row */}
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">

@@ -518,7 +518,7 @@ export function OverviewPage() {
                 return (
                   <div key={act.id} className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3">
                     <Link
-                      href="/app/actions"
+                      href={`/app/actions?action=${encodeURIComponent(act.id)}`}
                       className="flex items-center gap-3 min-w-0 flex-1 group/action"
                     >
                       <div className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${tint}`}>
