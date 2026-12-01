@@ -27,7 +27,7 @@ import {
   Loader2,
   X,
 } from "lucide-react";
-import { useWorkspace, useAppEvidence } from "./AppShell";
+import { useWorkspace } from "./AppShell";
 import { IntelligenceLoadingOrb } from "./IntelligenceLoadingOrb";
 import { FloatingPipelineIndicator } from "./FloatingPipelineIndicator";
 import {
@@ -36,7 +36,6 @@ import {
   fetchCustomerFeedback,
   fetchCustomerThemes,
   fetchIngestionJob,
-  fetchCompetitorTriangulation,
   importCrmDealsCsv,
   submitFieldIntel,
   triggerPumbleSync,
@@ -44,10 +43,8 @@ import {
   uploadReviewCsv,
   updateNextBestActionStatus,
   type OverviewPayload,
-  type OverviewAttentionItem,
   type OverviewNextBestAction,
   type CrmWinLossSummary,
-  type TriangulationPayload,
 } from "@/lib/api";
 
 const FIELD_CHANNELS = new Set(["pumble_field", "in_app_field", "interview", "support_ticket", "notes"]);
@@ -88,7 +85,6 @@ function ImpactPill({ level }: { level: string }) {
 
 export function OverviewPage() {
   const { targetCompany, tenantId, pipeline, pipelineSyncVersion, pipelineJustCompleted } = useWorkspace();
-  const { openEvidence } = useAppEvidence();
 
   const [overview, setOverview] = React.useState<OverviewPayload | null>(null);
   const [crmSummary, setCrmSummary] = React.useState<CrmWinLossSummary | null>(null);
@@ -114,11 +110,7 @@ export function OverviewPage() {
   const [reviewCompanyInput, setReviewCompanyInput] = React.useState("");
   const [sourceToast, setSourceToast] = React.useState<string | null>(null);
 
-  // Triangulation drawer state
-  const [triangulationData, setTriangulationData] = React.useState<TriangulationPayload | null>(null);
-  const [triLoading, setTriLoading] = React.useState(false);
   const [patternPaused, setPatternPaused] = React.useState(false);
-  const [expandedAspect, setExpandedAspect] = React.useState<string | null>(null);
 
   const crmFileRef = React.useRef<HTMLInputElement | null>(null);
   const reviewFileRef = React.useRef<HTMLInputElement | null>(null);
@@ -191,29 +183,6 @@ export function OverviewPage() {
     },
     [tenantId]
   );
-
-  const handleOpenAttentionDetails = async (item: OverviewAttentionItem) => {
-    openEvidence({
-      id: item.id,
-      title: item.title,
-      company_name: item.competitor,
-      source: item.department || "Competitive Intelligence",
-      published_at: item.date,
-      tier: item.impact_level === "High" ? "must_know" : item.impact_level === "Low" ? "nice_to_know" : "should_know",
-      why_it_matters: item.description,
-    });
-    if (item.competitor) {
-      setTriLoading(true);
-      try {
-        const tri = await fetchCompetitorTriangulation(item.competitor, tenantId);
-        setTriangulationData(tri);
-      } catch {
-        setTriangulationData(null);
-      } finally {
-        setTriLoading(false);
-      }
-    }
-  };
 
   const handleSubmitFieldIntel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -498,14 +467,13 @@ export function OverviewPage() {
                   </div>
                   <div className="flex items-center gap-2.5 shrink-0">
                     <ImpactPill level={item.impact_level} />
-                    <button
-                      type="button"
-                      onClick={() => handleOpenAttentionDetails(item)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-white/90 hover:bg-white border border-indigo-100 text-[#0f172a] shadow-2xs transition-all cursor-pointer"
+                    <Link
+                      href={`/app/intelligence/${encodeURIComponent(item.id)}`}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold bg-white/90 hover:bg-white border border-indigo-100 text-[#0f172a] shadow-2xs transition-all"
                     >
                       <span>View Details</span>
                       <ArrowRight className="w-3 h-3 text-[#64748b]" />
-                    </button>
+                    </Link>
                   </div>
                 </div>
               ))}
@@ -934,134 +902,6 @@ export function OverviewPage() {
           )}
         </div>
       </motion.section>
-
-      {/* Slide-Over Cross-Source Triangulation Drawer */}
-      <AnimatePresence>
-        {(triLoading || triangulationData) && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex justify-end bg-slate-900/20 backdrop-blur-xs"
-            onClick={() => { setTriangulationData(null); setExpandedAspect(null); }}
-          >
-            <motion.aside
-              initial={{ x: 32, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: 32, opacity: 0 }}
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md h-full bg-white/90 backdrop-blur-2xl border-l border-white/80 shadow-2xl p-6 overflow-y-auto space-y-5"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#5b4fe9]">
-                    Cross-Source Triangulation
-                  </span>
-                  <h3 className="text-xl font-extrabold text-[#0f172a] mt-0.5">
-                    {triangulationData?.competitor_name || "Loading..."}
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { setTriangulationData(null); setExpandedAspect(null); }}
-                  className="p-1.5 rounded-lg text-[#64748b] hover:text-[#0f172a] hover:bg-indigo-50 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {triLoading ? (
-                <div className="py-12 text-center text-xs text-[#64748b]">Loading triangulated intelligence...</div>
-              ) : triangulationData ? (
-                <>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
-                      <div className="text-[10px] font-bold uppercase text-[#64748b]">ARR at Risk</div>
-                      <div className="text-lg font-extrabold text-[#0f172a] font-mono">
-                        {formatArrCompact(triangulationData.revenue_at_risk)}
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
-                      <div className="text-[10px] font-bold uppercase text-[#64748b]">Win Rate</div>
-                      <div className="text-lg font-extrabold text-[#0f172a] font-mono">
-                        {triangulationData.crm_metrics?.win_rate ?? "—"}%
-                      </div>
-                    </div>
-                    <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-100">
-                      <div className="text-[10px] font-bold uppercase text-[#64748b]">High Conviction</div>
-                      <div className="text-lg font-extrabold text-[#0f172a] font-mono">
-                        {triangulationData.high_conviction_count}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <div className="text-xs font-bold uppercase tracking-wider text-[#64748b]">
-                      Converging Aspects
-                    </div>
-                    {(triangulationData.triangulated_signals || []).length === 0 ? (
-                      <div className="text-xs text-[#64748b] py-4">No triangulated signals recorded yet.</div>
-                    ) : (
-                      triangulationData.triangulated_signals.map((sig) => {
-                        const isOpen = expandedAspect === sig.aspect;
-                        return (
-                          <div key={sig.aspect} className="rounded-2xl border border-indigo-100 bg-white/80 overflow-hidden">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedAspect(isOpen ? null : sig.aspect)}
-                              className="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-indigo-50/40 cursor-pointer"
-                            >
-                              <div>
-                                <div className="text-xs font-bold text-[#0f172a]">{sig.aspect}</div>
-                                <div className="text-[11px] text-[#64748b]">
-                                  {sig.sources_present.join(" · ")}
-                                </div>
-                              </div>
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                                  sig.conviction === "High"
-                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                    : sig.conviction === "Medium"
-                                    ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                    : "bg-slate-100 text-slate-600"
-                                }`}
-                              >
-                                {sig.conviction}
-                              </span>
-                            </button>
-                            <AnimatePresence initial={false}>
-                              {isOpen && (
-                                <motion.div
-                                  initial={{ height: 0, opacity: 0 }}
-                                  animate={{ height: "auto", opacity: 1 }}
-                                  exit={{ height: 0, opacity: 0 }}
-                                  transition={{ duration: 0.2 }}
-                                  className="overflow-hidden border-t border-indigo-50"
-                                >
-                                  <div className="p-3.5 space-y-2 bg-indigo-50/20">
-                                    <div className="text-xs text-[#475569]">{sig.summary}</div>
-                                    {(sig.sample_quotes || []).map((q, qi) => (
-                                      <div key={qi} className="text-[11px] text-[#0f172a] bg-white px-2.5 py-2 rounded-xl border border-indigo-50">
-                                        <span className="font-bold uppercase text-[#5b4fe9] mr-1.5">[{q.source}]</span>
-                                        {q.text}
-                                      </div>
-                                    ))}
-                                  </div>
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-                          </div>
-                        );
-                      })
-                    )}
-                  </div>
-                </>
-              ) : null}
-            </motion.aside>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       {/* Compact Action Review Modal */}
       <AnimatePresence>

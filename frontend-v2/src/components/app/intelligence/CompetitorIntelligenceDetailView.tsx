@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   Share2,
@@ -39,9 +40,11 @@ import {
 } from "lucide-react";
 import { useWorkspace, useAppEvidence } from "../AppShell";
 import {
+  fetchCompetitorTriangulation,
   fetchIntelligenceDetail,
   generateIntelligenceDeepAnalysis,
   type IntelligenceDetailPayload,
+  type TriangulationPayload,
 } from "@/lib/api";
 import type { EvidenceItem } from "../PrismPrimitives";
 
@@ -331,6 +334,9 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
 
   // Tactical Next Step execution modal state
   const [selectedNextStepAction, setSelectedNextStepAction] = React.useState<any | null>(null);
+  const [triangulation, setTriangulation] = React.useState<TriangulationPayload | null>(null);
+  const [showAllTriAspects, setShowAllTriAspects] = React.useState(false);
+  const [expandedTriAspect, setExpandedTriAspect] = React.useState<string | null>(null);
 
   // Clean competitor name if it contains raw event ID hash like 'Evt 00962Bb...'
   const displayCompetitorName = React.useMemo(() => {
@@ -369,6 +375,15 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
             initialStatuses[key] = act.status || "In Progress";
           });
           setActionStatuses(initialStatuses);
+          if (res?.competitor_name) {
+            fetchCompetitorTriangulation(res.competitor_name, tenantId)
+              .then((tri) => {
+                if (isMounted) setTriangulation(tri);
+              })
+              .catch(() => {
+                if (isMounted) setTriangulation(null);
+              });
+          }
         }
       })
       .catch((err) => {
@@ -1182,8 +1197,135 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
           </div>
           )}
 
+          {/* 5. Cross-Source Reality & Pipeline Impact */}
+          {triangulation && (() => {
+            const allSignals = triangulation.triangulated_signals || [];
+            const corroboratedSignals = allSignals.filter(
+              (s) => s.source_family_count >= 2 || s.crm_lost_count > 0
+            );
+            const visibleSignals = showAllTriAspects ? allSignals : corroboratedSignals;
+            const hiddenCount = Math.max(0, allSignals.length - corroboratedSignals.length);
+            const arrAtRisk = triangulation.revenue_at_risk || 0;
+            const arrDisplay =
+              arrAtRisk >= 1_000_000
+                ? `$${(arrAtRisk / 1_000_000).toFixed(1)}M`
+                : arrAtRisk >= 1_000
+                ? `$${Math.round(arrAtRisk / 1_000)}k`
+                : `$${Math.round(arrAtRisk)}`;
+
+            return (
+              <div className="app-card p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-100/70 pb-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-7 h-7 rounded-full bg-indigo-50 text-[#5b4fe9] border border-indigo-200/70 flex items-center justify-center font-black text-xs">
+                      5
+                    </div>
+                    <div>
+                      <h2 className="text-base font-bold text-[#0f172a] leading-tight">
+                        Cross-Source Reality & Pipeline Impact
+                      </h2>
+                      <p className="text-[11px] font-medium text-[#64748b]">
+                        Corroborated across CRM deals, Pumble/field notes, customer reviews & external signals
+                      </p>
+                    </div>
+                  </div>
+                  {hiddenCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllTriAspects((v) => !v)}
+                      className="text-xs font-semibold text-[#5b4fe9] hover:text-[#4f46e5] cursor-pointer"
+                    >
+                      {showAllTriAspects
+                        ? "Show corroborated only"
+                        : `Show all aspects (${allSignals.length})`}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-2xl bg-indigo-50/70 border border-indigo-100">
+                    <div className="text-[10px] font-bold uppercase text-[#64748b]">ARR at Risk</div>
+                    <div className="text-lg font-extrabold text-[#0f172a] font-mono">{arrDisplay}</div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-100">
+                    <div className="text-[10px] font-bold uppercase text-[#64748b]">CRM Win Rate</div>
+                    <div className="text-lg font-extrabold text-[#0f172a] font-mono">
+                      {triangulation.crm_metrics?.win_rate ?? "—"}%
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-100">
+                    <div className="text-[10px] font-bold uppercase text-[#64748b]">High Conviction</div>
+                    <div className="text-lg font-extrabold text-[#0f172a] font-mono">
+                      {triangulation.high_conviction_count}
+                    </div>
+                  </div>
+                </div>
+
+                {visibleSignals.length === 0 ? (
+                  <p className="text-xs text-[#64748b] py-1">
+                    No CRM deals or multi-source corroboration linked yet for {displayCompetitorName}.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {visibleSignals.map((sig) => {
+                      const isOpen = expandedTriAspect === sig.aspect;
+                      return (
+                        <div key={sig.aspect} className="rounded-2xl border border-indigo-100/80 bg-white/80 overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedTriAspect(isOpen ? null : sig.aspect)}
+                            className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-indigo-50/40 cursor-pointer"
+                          >
+                            <div>
+                              <div className="text-xs font-bold text-[#0f172a]">{sig.aspect}</div>
+                              <div className="text-[11px] text-[#64748b]">
+                                {sig.sources_present.join(" · ")}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                                sig.conviction === "High"
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : sig.conviction === "Medium"
+                                  ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                  : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {sig.conviction}
+                            </span>
+                          </button>
+                          <AnimatePresence initial={false}>
+                            {isOpen && (
+                              <motion.div
+                                initial={{ height: 0, opacity: 0 }}
+                                animate={{ height: "auto", opacity: 1 }}
+                                exit={{ height: 0, opacity: 0 }}
+                                transition={{ duration: 0.2 }}
+                                className="overflow-hidden border-t border-indigo-50"
+                              >
+                                <div className="p-3.5 space-y-2 bg-indigo-50/20">
+                                  <div className="text-xs text-[#475569]">{sig.summary}</div>
+                                  {(sig.sample_quotes || []).map((q, qi) => (
+                                    <div key={qi} className="text-[11px] text-[#0f172a] bg-white px-2.5 py-2 rounded-xl border border-indigo-50">
+                                      <span className="font-bold uppercase text-[#5b4fe9] mr-1.5">[{q.source}]</span>
+                                      {q.text}
+                                    </div>
+                                  ))}
+                                </div>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* 6. Verification & Confidence Guarantee (Inspect Dossier CTA) */}
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
+          <div className="app-card p-4 sm:p-5 space-y-3.5">
             <div className="flex items-center gap-3 border-b border-zinc-100 pb-3">
               <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
                 6
