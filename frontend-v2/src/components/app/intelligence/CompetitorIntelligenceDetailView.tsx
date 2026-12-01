@@ -1276,12 +1276,29 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
                             onClick={() => setExpandedTriAspect(isOpen ? null : sig.aspect)}
                             className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-indigo-50/40 cursor-pointer"
                           >
-                            <div>
-                              <div className="text-xs font-bold text-[#0f172a]">{sig.aspect}</div>
-                              <div className="text-[11px] text-[#64748b]">
-                                {sig.sources_present.join(" · ")}
+                              <div>
+                                <div className="text-xs font-bold text-[#0f172a]">{sig.aspect}</div>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  {sig.sources_present.map((src) => {
+                                    const href =
+                                      src === "customer_reviews"
+                                        ? "/app/reviews"
+                                        : src === "crm"
+                                        ? "/app/crm"
+                                        : "/app/signals";
+                                    return (
+                                      <Link
+                                        key={src}
+                                        href={href}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="text-[11px] text-[#5b4fe9] hover:underline font-medium"
+                                      >
+                                        {src}
+                                      </Link>
+                                    );
+                                  })}
+                                </div>
                               </div>
-                            </div>
                             <span
                               className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                                 sig.conviction === "High"
@@ -1305,12 +1322,22 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
                               >
                                 <div className="p-3.5 space-y-2 bg-indigo-50/20">
                                   <div className="text-xs text-[#475569]">{sig.summary}</div>
-                                  {(sig.sample_quotes || []).map((q, qi) => (
-                                    <div key={qi} className="text-[11px] text-[#0f172a] bg-white px-2.5 py-2 rounded-xl border border-indigo-50">
-                                      <span className="font-bold uppercase text-[#5b4fe9] mr-1.5">[{q.source}]</span>
-                                      {q.text}
-                                    </div>
-                                  ))}
+                                  {(sig.sample_quotes || []).map((q, qi) => {
+                                    const href =
+                                      q.source === "customer_reviews"
+                                        ? "/app/reviews"
+                                        : q.source === "crm"
+                                        ? "/app/crm"
+                                        : "/app/signals";
+                                    return (
+                                      <div key={qi} className="text-[11px] text-[#0f172a] bg-white px-2.5 py-2 rounded-xl border border-indigo-50">
+                                        <Link href={href} className="font-bold uppercase text-[#5b4fe9] hover:underline mr-1.5">
+                                          [{q.source}]
+                                        </Link>
+                                        {q.text}
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               </motion.div>
                             )}

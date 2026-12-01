@@ -456,15 +456,18 @@ export function OverviewPage() {
                   key={item.id}
                   className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 group"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <Link
+                    href={`/app/intelligence/${encodeURIComponent(item.id)}`}
+                    className="flex items-center gap-3 min-w-0 flex-1 group/link"
+                  >
                     <div className="w-9 h-9 rounded-full bg-indigo-50 border border-indigo-100 flex items-center justify-center text-xs font-extrabold text-[#5b4fe9] shrink-0">
                       {(item.competitor || "PR").slice(0, 2).toUpperCase()}
                     </div>
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-[#0f172a] truncate">{item.title}</div>
+                      <div className="text-sm font-bold text-[#0f172a] truncate group-hover/link:text-[#5b4fe9] transition-colors">{item.title}</div>
                       <div className="text-xs text-[#64748b] truncate">{item.description}</div>
                     </div>
-                  </div>
+                  </Link>
                   <div className="flex items-center gap-2.5 shrink-0">
                     <ImpactPill level={item.impact_level} />
                     <Link
