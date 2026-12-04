@@ -779,6 +779,34 @@ def save_noise_decisions(decisions: List[Dict[str, Any]], raw_signals_lookup: Op
         logger.warning(f"PostgreSQL save_noise_decisions skipped/failed (continuing): {db_err}")
 
 
+def get_event_anchors_for_companies(companies: List[str]) -> Dict[Tuple[str, str], str]:
+    """
+    Fetch persisted (company_lower, anchor_key) -> event_id mappings from PostgreSQL
+    for cross-run incremental event consolidation. Returns {} in dry-run mode or if
+    the event_anchors table is unavailable.
+    """
+    if not companies or is_dry_run():
+        return {}
+    norm_companies = sorted({str(c).strip().lower() for c in companies if str(c).strip()})
+    if not norm_companies:
+        return {}
+    try:
+        with get_db_cursor() as cur:
+            cur.execute(
+                """
+                SELECT LOWER(company_name), anchor_key, event_id
+                FROM event_anchors
+                WHERE LOWER(company_name) = ANY(%s);
+                """,
+                (norm_companies,),
+            )
+            rows = cur.fetchall()
+            return {(row[0], row[1]): row[2] for row in rows if row and row[0] and row[1] and row[2]}
+    except Exception as e:
+        logger.debug(f"get_event_anchors_for_companies skipped/failed (continuing without DB anchors): {e}")
+        return {}
+
+
 def save_events(
     events: List[Dict[str, Any]],
     filepath: Optional[Union[str, Path]] = None,
@@ -799,31 +827,50 @@ def save_events(
                 ev_sql = """
                     INSERT INTO consolidated_events (
                         event_id, company_name, title, event_summary, corroboration_count,
-                        contributing_sources, first_detected_at, latest_detected_at,
+                        contributing_sources, earliest_source_at, first_detected_at, latest_detected_at,
                         published_at, published_timestamp, url, source_urls, raw_excerpt, fact_confidence, is_mock
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE)
                     ON CONFLICT (event_id) DO UPDATE
-                    SET title = EXCLUDED.title,
-                        event_summary = EXCLUDED.event_summary,
-                        corroboration_count = EXCLUDED.corroboration_count,
-                        contributing_sources = EXCLUDED.contributing_sources,
-                        source_urls = EXCLUDED.source_urls,
-                        raw_excerpt = EXCLUDED.raw_excerpt,
-                        fact_confidence = COALESCE(EXCLUDED.fact_confidence, consolidated_events.fact_confidence);
+                    SET earliest_source_at = COALESCE(
+                            LEAST(consolidated_events.earliest_source_at, EXCLUDED.earliest_source_at),
+                            EXCLUDED.earliest_source_at,
+                            consolidated_events.earliest_source_at
+                        ),
+                        first_detected_at = COALESCE(
+                            LEAST(consolidated_events.first_detected_at, EXCLUDED.first_detected_at),
+                            EXCLUDED.first_detected_at,
+                            consolidated_events.first_detected_at
+                        ),
+                        latest_detected_at = COALESCE(
+                            GREATEST(consolidated_events.latest_detected_at, EXCLUDED.latest_detected_at),
+                            EXCLUDED.latest_detected_at,
+                            consolidated_events.latest_detected_at
+                        ),
+                        published_at = COALESCE(
+                            GREATEST(consolidated_events.published_at, EXCLUDED.published_at),
+                            EXCLUDED.published_at,
+                            consolidated_events.published_at
+                        ),
+                        fact_confidence = CASE
+                            WHEN consolidated_events.fact_confidence = 'High' OR EXCLUDED.fact_confidence = 'High' THEN 'High'
+                            ELSE COALESCE(EXCLUDED.fact_confidence, consolidated_events.fact_confidence)
+                        END;
                 """
                 ev_params = []
                 es_params = []
+                anchor_params = []
                 all_raw_signals: List[Dict[str, Any]] = []  # collected for FK-safety stub upsert
 
                 for ev in events:
                     eid = ev["event_id"]
                     comp = ev.get("company", "Unknown").strip()
+                    comp_lower = comp.lower()
                     title = ev.get("title", "").strip()
                     summary = ev.get("event_summary", title)
                     corr = ev.get("corroboration_count", 1)
                     contrib = json.dumps(ev.get("contributing_sources", []))
-                    first_det = _parse_timestamp(ev.get("first_detected_at"))
+                    first_det = _parse_timestamp(ev.get("earliest_source_at") or ev.get("first_detected_at"))
                     latest_det = _parse_timestamp(ev.get("latest_detected_at"))
                     pub_at = _parse_timestamp(ev.get("published_at"))
                     pub_ts = str(ev.get("published_timestamp")) if ev.get("published_timestamp") else None
@@ -834,8 +881,12 @@ def save_events(
 
                     ev_params.append((
                         eid, comp, title, summary, corr, contrib,
-                        first_det, latest_det, pub_at, pub_ts, url, source_urls, excerpt, fact_conf
+                        first_det, first_det, latest_det, pub_at, pub_ts, url, source_urls, excerpt, fact_conf
                     ))
+
+                    for anchor_key in ev.get("anchors", []):
+                        if anchor_key:
+                            anchor_params.append((comp_lower, anchor_key, eid))
 
                     for s in ev.get("raw_signals", []):
                         s_id = s.get("id") or _generate_signal_id(
@@ -897,6 +948,63 @@ def save_events(
                     _execute_batch(cur, es_sql, es_params, page_size=200)
                 except Exception as e:
                     logger.warning(f"event_signals write failed (non-critical, pipeline continues): {e}")
+
+                if anchor_params:
+                    anchor_sql = """
+                        INSERT INTO event_anchors (company_name, anchor_key, event_id)
+                        VALUES (%s, %s, %s)
+                        ON CONFLICT (company_name, anchor_key) DO NOTHING;
+                    """
+                    try:
+                        _execute_batch(cur, anchor_sql, anchor_params, page_size=200)
+                    except Exception as e:
+                        logger.debug(f"event_anchors write skipped/failed (non-critical): {e}")
+
+                # Recompute aggregate metadata from the full event_signals + raw_signals union
+                # so attaching new signals to an existing event_id merges instead of overwriting.
+                affected_eids = list({ev["event_id"] for ev in events if ev.get("event_id")})
+                if affected_eids:
+                    recompute_sql = """
+                        UPDATE consolidated_events ce
+                        SET corroboration_count = agg.cnt,
+                            contributing_sources = COALESCE(agg.sources_json, ce.contributing_sources),
+                            source_urls = COALESCE(agg.urls_json, ce.source_urls),
+                            raw_excerpt = COALESCE(NULLIF(agg.combined_excerpt, ''), ce.raw_excerpt),
+                            earliest_source_at = COALESCE(agg.min_pub, ce.earliest_source_at),
+                            first_detected_at = COALESCE(agg.min_pub, ce.first_detected_at),
+                            latest_detected_at = COALESCE(agg.max_pub, ce.latest_detected_at),
+                            published_at = COALESCE(agg.max_pub, ce.published_at),
+                            fact_confidence = CASE
+                                WHEN agg.cnt >= 2 THEN 'High'
+                                ELSE ce.fact_confidence
+                            END
+                        FROM (
+                            SELECT
+                                es.event_id,
+                                COUNT(DISTINCT rs.id)::int AS cnt,
+                                jsonb_agg(DISTINCT rs.source ORDER BY rs.source) AS sources_json,
+                                jsonb_agg(rs.url ORDER BY rs.published_at ASC NULLS LAST)
+                                    FILTER (WHERE rs.url IS NOT NULL AND rs.url <> '') AS urls_json,
+                                string_agg(
+                                    '[' || UPPER(COALESCE(rs.source, 'source')) || ' (' || COALESCE(rs.published_at::text, '') || ')]: ' ||
+                                    COALESCE(rs.title, '') || ' — ' || COALESCE(rs.raw_excerpt, ''),
+                                    E'\n\n'
+                                    ORDER BY rs.published_at ASC NULLS LAST
+                                ) AS combined_excerpt,
+                                MIN(rs.published_at) AS min_pub,
+                                MAX(rs.published_at) AS max_pub
+                            FROM event_signals es
+                            JOIN raw_signals rs ON rs.id = es.signal_id
+                            WHERE es.event_id = ANY(%s)
+                            GROUP BY es.event_id
+                        ) agg
+                        WHERE ce.event_id = agg.event_id;
+                    """
+                    try:
+                        cur.execute(recompute_sql, (affected_eids,))
+                    except Exception as e:
+                        logger.warning(f"consolidated_events aggregate recompute failed (non-critical): {e}")
+
                 logger.info(f"Dual-write: persisted {len(events)} consolidated_events and {len(es_params)} event_signals to PostgreSQL.")
         except Exception as db_err:
             logger.warning(f"PostgreSQL save_events skipped/failed (continuing with flat-file storage): {db_err}")

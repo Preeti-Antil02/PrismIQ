@@ -293,6 +293,103 @@ def _should_merge_signals(sig1: Dict[str, Any], sig2: Dict[str, Any]) -> Tuple[b
     return False, "No shared specific checkable anchor"
 
 
+def _hash_anchor(value: str) -> str:
+    """Create a compact, fixed-length deterministic hash for long anchor values."""
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:24]
+
+
+def extract_signal_anchors(sig: Dict[str, Any]) -> Set[str]:
+    """
+    Extract deterministic match anchor keys for a single signal, mirroring
+    the exact guardrails in _should_merge_signals() for cross-run DB lookup.
+    """
+    anchors: Set[str] = set()
+    comp_lower = str(sig.get("company", "")).strip().lower()
+    t = sig.get("title", "") or ""
+    t_lower = t.lower()
+    url = (sig.get("url", "") or "").strip()
+    excerpt = sig.get("raw_excerpt", "") or ""
+
+    # Rule 1: WatchEvent / ForkEvent only ever match identical repo watch/fork summaries
+    if "started watching" in t_lower or "forked" in t_lower:
+        anchors.add(f"wf:{_hash_anchor(f'{url}::{t_lower}')}")
+        return anchors
+
+    # Rule 2: Direct URL cross-referencing (own URL + URLs cited in excerpt)
+    if url:
+        anchors.add(f"url:{_hash_anchor(url)}")
+    for cited_url in re.findall(r"https?://[^\s<>\"')]+", excerpt):
+        cleaned_url = cited_url.rstrip(".,;:!?")
+        if cleaned_url:
+            anchors.add(f"url:{_hash_anchor(cleaned_url)}")
+
+    # Rule 3: CVE Match
+    cve = _extract_cve(f"{t} {excerpt}")
+    if cve:
+        anchors.add(f"cve:{cve}")
+
+    # Rule 3b: ArXiv Paper Match
+    arxiv = _extract_arxiv_id(f"{url} {t} {excerpt}")
+    if arxiv:
+        anchors.add(f"arxiv:{arxiv}")
+
+    # Rule 4: GitHub Specific Item Match
+    repo, item = _extract_github_repo_and_item(url, t)
+    if repo and item:
+        anchors.add(f"gh_item:{item}")
+
+    # Rule 5: Version Match (same-repo and cross-source)
+    v = _extract_version_tag(t)
+    if v:
+        if repo:
+            anchors.add(f"ver_repo:{repo}:{v}")
+        comp_tokens = set(re.findall(r"\b[a-z0-9_\-]{3,}\b", comp_lower))
+        words = set(re.findall(r"\b[a-zA-Z0-9_\-]{4,}\b", t_lower)) - GENERIC_STOPWORDS - comp_tokens
+        if repo and "/" in repo:
+            repo_name = repo.split("/", 1)[1]
+            if len(repo_name) >= 4 and repo_name not in GENERIC_STOPWORDS and repo_name not in comp_tokens:
+                words.add(repo_name)
+        for w in words:
+            anchors.add(f"ver_tok:{v}:{w}")
+
+    # Rule 6: Identical Syndicated Headline
+    norm_head = _normalize_title_headline(t)
+    if len(norm_head) >= 20:
+        anchors.add(f"headline:{_hash_anchor(norm_head)}")
+
+    # Rule 7: Distinct Specific Initiative / Tool Launch
+    init = _extract_distinct_feature_initiative(t, url)
+    if init:
+        anchors.add(f"initiative:{init}")
+
+    # Rule 8: Corroborating Funding / Acquisition Round
+    is_funding = bool(sig.get("funding_related") or sig.get("source_subtype") == "funding")
+    is_acquisition = any(k in t_lower for k in ["acqui", "acquire", "merger"])
+    if is_funding or is_acquisition:
+        amount_pattern = r"(\$[\d,.]+\s*(?:M|B|K|million|billion|thousand)?\b|\b\d+[\d,.]*\s*(?:million|billion|thousand)\b)"
+        amounts = set(re.findall(amount_pattern, f"{t} {excerpt}", re.IGNORECASE))
+        for a in amounts:
+            norm_a = re.sub(r"\s+", "", a.lower().strip())
+            if norm_a:
+                anchors.add(f"funding_amt:{norm_a}")
+        series_pattern = r"\b(seed|series\s+[a-z]|pre-ipo|ipo|round\s+[a-z]|growth\s+equity)\b"
+        series = set(re.findall(series_pattern, f"{t} {excerpt}", re.IGNORECASE))
+        for s_val in series:
+            norm_s = s_val.lower().strip()
+            if norm_s:
+                anchors.add(f"funding_series:{norm_s}")
+
+    return anchors
+
+
+def extract_event_anchors(event: Dict[str, Any]) -> Set[str]:
+    """Extract the union of deterministic anchor keys across all signals in an event."""
+    anchors: Set[str] = set()
+    for s in event.get("raw_signals", []):
+        anchors.update(extract_signal_anchors(s))
+    return anchors
+
+
 def _generate_signal_id(company: str, source: str, url: str, title: str, published_at: str) -> str:
     """Generate deterministic signal identifier matching schema and storage layer."""
     raw = f"{company.strip()}::{source.strip()}::{url.strip()}::{title.strip()}::{str(published_at).strip()}"
@@ -328,10 +425,15 @@ def _generate_event_id(company: str, signals: List[Dict[str, Any]]) -> str:
     return "evt_" + root_sig.replace("sig_", "")
 
 
-def _build_canonical_event(company: str, cluster: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _build_canonical_event(
+    company: str,
+    cluster: List[Dict[str, Any]],
+    existing_event_id: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Build a unified, consolidated Event record from a cluster of one or more signals.
-    Preserves all raw signals in full.
+    Preserves all raw signals in full. When existing_event_id is provided, it is
+    preserved as immutable identity instead of recalculating from the earliest signal.
     """
     sorted_signals = sorted(
         cluster,
@@ -399,8 +501,11 @@ def _build_canonical_event(company: str, cluster: List[Dict[str, Any]]) -> Dict[
         excerpts.append(f"[{src_type.upper()} ({s_pub})]: {s_title} — {s_text}")
 
     combined_excerpt = "\n\n".join(excerpts)
-    event_id = _generate_event_id(company, cluster)
+    event_id = existing_event_id or _generate_event_id(company, cluster)
     fact_conf = _determine_fact_confidence(cluster)
+    event_anchors: Set[str] = set()
+    for s in cluster:
+        event_anchors.update(extract_signal_anchors(s))
 
     return {
         "event_id": event_id,
@@ -409,6 +514,7 @@ def _build_canonical_event(company: str, cluster: List[Dict[str, Any]]) -> Dict[
         "event_summary": canonical_title,
         "corroboration_count": corroboration_count,
         "contributing_sources": contributing_sources,
+        "earliest_source_at": first_detected,
         "first_detected_at": first_detected,
         "latest_detected_at": latest_detected,
         "published_at": published_at,
@@ -416,19 +522,49 @@ def _build_canonical_event(company: str, cluster: List[Dict[str, Any]]) -> Dict[
         "source_urls": source_urls,
         "raw_excerpt": combined_excerpt,
         "fact_confidence": fact_conf,
+        "anchors": sorted(event_anchors),
         "raw_signals": cluster,
     }
 
 
-def consolidate_signals(signals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _match_cluster_to_existing_event(
+    company: str,
+    cluster: List[Dict[str, Any]],
+    existing_anchors: Optional[Dict[Tuple[str, str], str]],
+) -> Optional[str]:
+    """
+    Look up whether any signal in the cluster matches a persisted event_id via
+    (company_lower, anchor_key). If multiple existing events match (bridging case),
+    deterministically select the strongest/primary event_id so downstream FKs remain intact.
+    """
+    if not existing_anchors:
+        return None
+    comp_lower = company.strip().lower()
+    hit_counts: Dict[str, int] = defaultdict(int)
+    for s in cluster:
+        for anchor in extract_signal_anchors(s):
+            matched_eid = existing_anchors.get((comp_lower, anchor))
+            if matched_eid:
+                hit_counts[matched_eid] += 1
+    if not hit_counts:
+        return None
+    # Deterministic selection: highest anchor overlap, then lexicographically smallest event_id
+    return min(hit_counts.keys(), key=lambda eid: (-hit_counts[eid], eid))
+
+
+def consolidate_signals(
+    signals: List[Dict[str, Any]],
+    existing_anchors: Optional[Dict[Tuple[str, str], str]] = None,
+) -> List[Dict[str, Any]]:
     """
     Consolidate raw signals into multi-source Event records.
     
     1. Groups signals strictly by target company.
     2. Clusters signals that share verifiable event anchors (version tags, CVEs, product slugs, cross-links).
-    3. Standalone signals remain as single-signal events (corroboration_count: 1).
-    4. Guarantees 100% signal preservation: sum(len(e['raw_signals']) for e in events) == len(signals).
-    5. Returns consolidated Event list.
+    3. Matches clusters against existing_anchors (when provided) to preserve immutable event_ids across runs.
+    4. Standalone signals remain as single-signal events (corroboration_count: 1).
+    5. Guarantees 100% signal preservation: sum(len(e['raw_signals']) for e in events) == len(signals).
+    6. Returns consolidated Event list.
     """
     if not signals:
         return []
@@ -468,9 +604,21 @@ def consolidate_signals(signals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             root = find(i)
             clusters[root].append(comp_signals[i])
 
+        # Merge any in-batch clusters that resolve to the same existing persisted event_id
+        merged_existing: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        new_clusters: List[List[Dict[str, Any]]] = []
         for cluster in clusters.values():
-            event = _build_canonical_event(comp, cluster)
-            consolidated_events.append(event)
+            matched_eid = _match_cluster_to_existing_event(comp, cluster, existing_anchors)
+            if matched_eid:
+                merged_existing[matched_eid].extend(cluster)
+            else:
+                new_clusters.append(cluster)
+
+        for eid, cluster in merged_existing.items():
+            consolidated_events.append(_build_canonical_event(comp, cluster, existing_event_id=eid))
+
+        for cluster in new_clusters:
+            consolidated_events.append(_build_canonical_event(comp, cluster))
 
     consolidated_events.sort(
         key=lambda e: e.get("published_at") or "0000-00-00",
@@ -486,11 +634,14 @@ def consolidate_signals(signals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return consolidated_events
 
 
-def run(signals: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def run(
+    signals: List[Dict[str, Any]],
+    existing_anchors: Optional[Dict[Tuple[str, str], str]] = None,
+) -> List[Dict[str, Any]]:
     """Entrypoint for Event Consolidator."""
     t0 = time.monotonic()
     logger.info(f"Starting Event Consolidation on {len(signals)} raw signals...")
-    events = consolidate_signals(signals)
+    events = consolidate_signals(signals, existing_anchors=existing_anchors)
     multi_corroborated = [e for e in events if e.get("corroboration_count", 1) > 1]
     dur = time.monotonic() - t0
     logger.info(

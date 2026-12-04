@@ -411,7 +411,8 @@ def monitoring_node(state: PipelineState) -> Dict[str, Any]:
                 c_decisions = noise_res.get("decisions", [])
                 if c_kept:
                     t_ec0 = time.monotonic()
-                    c_events = event_consolidator.run(c_kept)
+                    c_anchors = storage.get_event_anchors_for_companies([comp]) if not storage.is_dry_run() else {}
+                    c_events = event_consolidator.run(c_kept, existing_anchors=c_anchors)
                     t_ec_dur = time.monotonic() - t_ec0
 
             with progress_lock:
@@ -495,7 +496,8 @@ def monitoring_node(state: PipelineState) -> Dict[str, Any]:
                         n_res = noise_suppressor.run(def_sigs)
                         storage.save_noise_decisions(n_res.get("decisions", []))
                         if n_res["kept_signals"]:
-                            def_events = event_consolidator.run(n_res["kept_signals"])
+                            bg_anchors = storage.get_event_anchors_for_companies([comp_bg])
+                            def_events = event_consolidator.run(n_res["kept_signals"], existing_anchors=bg_anchors)
                             extra_evts.extend(def_events)
                     if extra_sigs:
                         storage.save_signals(bg_signals_base + extra_sigs, filepath=sig_path_bg, tenant_id=tid_for_bg)
@@ -616,7 +618,9 @@ def event_consolidation_node(state: PipelineState) -> Dict[str, Any]:
         return {"consolidated_events": state.get("consolidated_events", []), "phase_timing": phase_timing}
 
     kept_signals = state.get("kept_signals", [])
-    events = event_consolidator.run(kept_signals)
+    batch_companies = sorted({str(s.get("company", "")).strip() for s in kept_signals if str(s.get("company", "")).strip()})
+    existing_anchors = storage.get_event_anchors_for_companies(batch_companies) if not storage.is_dry_run() else {}
+    events = event_consolidator.run(kept_signals, existing_anchors=existing_anchors)
 
     if not storage.is_dry_run():
         storage.save_events(events, filepath=state.get("events_storage_path"), tenant_id=state.get("tenant_id"))

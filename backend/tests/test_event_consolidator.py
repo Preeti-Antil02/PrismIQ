@@ -240,3 +240,138 @@ def test_14_real_multi_signal_merge_decisions():
     # Invariant: 100% signal preservation
     total_preserved = sum(len(e["raw_signals"]) for e in events)
     assert total_preserved == 180
+
+
+def test_immutable_event_id_with_older_late_signal():
+    """
+    When a later run discovers an older signal (earlier published_at) that shares
+    an anchor with an existing event, event_id must remain immutable while
+    earliest_source_at reflects the older signal.
+    """
+    sig_later = {
+        "company": "Vercel",
+        "source": "news",
+        "title": "Is Agentic by Vercel — AI Agent Readiness Score",
+        "url": "https://is-agentic.com",
+        "published_at": "2026-08-22T05:32:38Z",
+        "raw_excerpt": "Readiness score",
+    }
+    run1_events = event_consolidator.run([sig_later])
+    assert len(run1_events) == 1
+    evt1 = run1_events[0]
+    original_event_id = evt1["event_id"]
+    assert evt1["earliest_source_at"] == "2026-08-22T05:32:38Z"
+    assert evt1["anchors"]
+
+    existing_anchors = {("vercel", a): original_event_id for a in evt1["anchors"]}
+
+    sig_older = {
+        "company": "Vercel",
+        "source": "news",
+        "title": "Vercel Shipped is-agentic.com. Here Is How the Scoreboard Works",
+        "url": "https://dev.to/promptway/vercel-shipped-is-agenticcom",
+        "published_at": "2026-08-21T21:41:49Z",
+        "raw_excerpt": "Scoreboard works",
+    }
+    run2_events = event_consolidator.run([sig_older], existing_anchors=existing_anchors)
+    assert len(run2_events) == 1
+    evt2 = run2_events[0]
+    assert evt2["event_id"] == original_event_id
+    assert evt2["earliest_source_at"] == "2026-08-21T21:41:49Z"
+    assert evt2["first_detected_at"] == "2026-08-21T21:41:49Z"
+
+
+def test_immutable_event_id_with_newer_late_signal_cve():
+    """Newer corroborating signal matching an existing CVE anchor reuses existing event_id."""
+    sig_t1 = {
+        "company": "Cloudflare",
+        "source": "github",
+        "title": "Security advisory CVE-2026-9999 in workerd",
+        "url": "https://github.com/cloudflare/workerd/security/advisories/GHSA-1",
+        "published_at": "2026-08-20T10:00:00Z",
+        "raw_excerpt": "Patch released for CVE-2026-9999.",
+    }
+    evt1 = event_consolidator.run([sig_t1])[0]
+    existing_anchors = {("cloudflare", a): evt1["event_id"] for a in evt1["anchors"]}
+
+    sig_t2 = {
+        "company": "Cloudflare",
+        "source": "news",
+        "title": "Cloudflare patches critical CVE-2026-9999 flaw",
+        "url": "https://thehackernews.com/2026/08/cloudflare-cve.html",
+        "published_at": "2026-08-23T14:00:00Z",
+        "raw_excerpt": "Details on CVE-2026-9999.",
+    }
+    evt2 = event_consolidator.run([sig_t2], existing_anchors=existing_anchors)[0]
+    assert evt2["event_id"] == evt1["event_id"]
+    assert evt2["latest_detected_at"] == "2026-08-23T14:00:00Z"
+
+
+def test_bridging_signal_picks_deterministic_primary_event_id():
+    """
+    If a new signal matches multiple existing event_ids, it deterministically
+    attaches to the primary event_id (highest anchor overlap, then smallest event_id).
+    """
+    sig_bridge = {
+        "company": "Acme",
+        "source": "news",
+        "title": "Acme fixes CVE-2026-1111 in v2.5.0",
+        "url": "https://news.example.com/acme-fix",
+        "published_at": "2026-08-25T12:00:00Z",
+        "raw_excerpt": "See https://acme.dev/advisory for CVE-2026-1111.",
+    }
+    anchors = event_consolidator.extract_signal_anchors(sig_bridge)
+    assert "cve:cve-2026-1111" in anchors
+
+    url_hash_key = next(a for a in anchors if a.startswith("url:"))
+    existing_anchors = {
+        ("acme", "cve:cve-2026-1111"): "evt_bbb",
+        ("acme", url_hash_key): "evt_aaa",
+    }
+    events = event_consolidator.run([sig_bridge], existing_anchors=existing_anchors)
+    assert len(events) == 1
+    assert events[0]["event_id"] == "evt_aaa"
+
+
+def test_storage_save_events_persists_anchors_and_recomputes_aggregates(tmp_path, monkeypatch):
+    """Verify storage.save_events writes event_anchors and executes aggregate recomputation."""
+    from contextlib import contextmanager
+    from src import storage
+
+    executed_sql = []
+
+    class _DummyCursor:
+        def execute(self, sql, params=None):
+            executed_sql.append((sql, params))
+
+        def executemany(self, sql, params_seq):
+            executed_sql.append((sql, list(params_seq)))
+
+        def fetchall(self):
+            return []
+
+    @contextmanager
+    def _dummy_cursor():
+        yield _DummyCursor()
+
+    monkeypatch.setattr(storage, "is_dry_run", lambda: False)
+    monkeypatch.setattr(storage, "get_db_cursor", _dummy_cursor)
+    monkeypatch.setattr(storage, "_execute_batch", lambda cur, sql, params, page_size=200: executed_sql.append((sql, list(params))))
+
+    evt = event_consolidator.run([{
+        "company": "Vercel",
+        "source": "news",
+        "title": "Vercel fixes CVE-2026-4242",
+        "url": "https://vercel.com/blog/cve-2026-4242",
+        "published_at": "2026-08-24T00:00:00Z",
+        "raw_excerpt": "Details for CVE-2026-4242",
+    }])[0]
+
+    out_path = tmp_path / "events.json"
+    storage.save_events([evt], filepath=out_path)
+    assert out_path.exists()
+
+    sql_texts = [s for s, _ in executed_sql]
+    assert any("INSERT INTO consolidated_events" in s and "earliest_source_at" in s and "LEAST(" in s for s in sql_texts)
+    assert any("INSERT INTO event_anchors" in s for s in sql_texts)
+    assert any("UPDATE consolidated_events ce" in s and "FROM (" in s for s in sql_texts)
