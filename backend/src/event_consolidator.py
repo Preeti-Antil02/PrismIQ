@@ -398,10 +398,10 @@ def _generate_signal_id(company: str, source: str, url: str, title: str, publish
 
 def _get_root_signal_id(company: str, signals: List[Dict[str, Any]]) -> str:
     """
-    Find the earliest detected contributing signal in the cluster as the immutable root anchor.
-    Breaks ties deterministically by signal ID.
+    Select a deterministic anchor signal ID in the cluster independent of published_at,
+    so late-arriving signals with earlier timestamps never alter newly minted event_ids.
     """
-    sig_tuples = []
+    sig_ids: List[str] = []
     for s in signals:
         s_comp = s.get("company", company).strip()
         sig_id = s.get("id") or _generate_signal_id(
@@ -410,10 +410,8 @@ def _get_root_signal_id(company: str, signals: List[Dict[str, Any]]) -> str:
         # Ensure signal dictionary itself contains the canonical ID
         if not s.get("id"):
             s["id"] = sig_id
-        pub = str(s.get("published_at") or "9999-99-99")
-        sig_tuples.append((pub, sig_id))
-    sig_tuples.sort(key=lambda x: (x[0], x[1]))
-    return sig_tuples[0][1]
+        sig_ids.append(sig_id)
+    return min(sig_ids)
 
 
 def _generate_event_id(company: str, signals: List[Dict[str, Any]]) -> str:
@@ -429,6 +427,7 @@ def _build_canonical_event(
     company: str,
     cluster: List[Dict[str, Any]],
     existing_event_id: Optional[str] = None,
+    merged_from_event_ids: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Build a unified, consolidated Event record from a cluster of one or more signals.
@@ -507,7 +506,7 @@ def _build_canonical_event(
     for s in cluster:
         event_anchors.update(extract_signal_anchors(s))
 
-    return {
+    event_record: Dict[str, Any] = {
         "event_id": event_id,
         "company": company,
         "title": canonical_title,
@@ -525,6 +524,36 @@ def _build_canonical_event(
         "anchors": sorted(event_anchors),
         "raw_signals": cluster,
     }
+    if merged_from_event_ids:
+        secondary = sorted({eid for eid in merged_from_event_ids if eid and eid != event_id})
+        if secondary:
+            event_record["merged_from_event_ids"] = secondary
+    return event_record
+
+
+def _match_cluster_to_existing_events(
+    company: str,
+    cluster: List[Dict[str, Any]],
+    existing_anchors: Optional[Dict[Tuple[str, str], str]],
+) -> Tuple[Optional[str], List[str]]:
+    """
+    Look up whether any signal in the cluster matches persisted event_ids via
+    (company_lower, anchor_key). Returns (primary_event_id, secondary_event_ids)
+    where secondary_event_ids lists any additional matched events bridged by this cluster.
+    """
+    if not existing_anchors:
+        return None, []
+    comp_lower = company.strip().lower()
+    hit_counts: Dict[str, int] = defaultdict(int)
+    for s in cluster:
+        for anchor in extract_signal_anchors(s):
+            matched_eid = existing_anchors.get((comp_lower, anchor))
+            if matched_eid:
+                hit_counts[matched_eid] += 1
+    if not hit_counts:
+        return None, []
+    ranked = sorted(hit_counts.keys(), key=lambda eid: (-hit_counts[eid], eid))
+    return ranked[0], ranked[1:]
 
 
 def _match_cluster_to_existing_event(
@@ -537,19 +566,8 @@ def _match_cluster_to_existing_event(
     (company_lower, anchor_key). If multiple existing events match (bridging case),
     deterministically select the strongest/primary event_id so downstream FKs remain intact.
     """
-    if not existing_anchors:
-        return None
-    comp_lower = company.strip().lower()
-    hit_counts: Dict[str, int] = defaultdict(int)
-    for s in cluster:
-        for anchor in extract_signal_anchors(s):
-            matched_eid = existing_anchors.get((comp_lower, anchor))
-            if matched_eid:
-                hit_counts[matched_eid] += 1
-    if not hit_counts:
-        return None
-    # Deterministic selection: highest anchor overlap, then lexicographically smallest event_id
-    return min(hit_counts.keys(), key=lambda eid: (-hit_counts[eid], eid))
+    primary_eid, _ = _match_cluster_to_existing_events(company, cluster, existing_anchors)
+    return primary_eid
 
 
 def consolidate_signals(
@@ -606,16 +624,25 @@ def consolidate_signals(
 
         # Merge any in-batch clusters that resolve to the same existing persisted event_id
         merged_existing: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        merged_secondary_ids: Dict[str, Set[str]] = defaultdict(set)
         new_clusters: List[List[Dict[str, Any]]] = []
         for cluster in clusters.values():
-            matched_eid = _match_cluster_to_existing_event(comp, cluster, existing_anchors)
+            matched_eid, secondary_eids = _match_cluster_to_existing_events(comp, cluster, existing_anchors)
             if matched_eid:
                 merged_existing[matched_eid].extend(cluster)
+                merged_secondary_ids[matched_eid].update(secondary_eids)
             else:
                 new_clusters.append(cluster)
 
         for eid, cluster in merged_existing.items():
-            consolidated_events.append(_build_canonical_event(comp, cluster, existing_event_id=eid))
+            consolidated_events.append(
+                _build_canonical_event(
+                    comp,
+                    cluster,
+                    existing_event_id=eid,
+                    merged_from_event_ids=sorted(merged_secondary_ids.get(eid, set())),
+                )
+            )
 
         for cluster in new_clusters:
             consolidated_events.append(_build_canonical_event(comp, cluster))

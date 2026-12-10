@@ -779,14 +779,51 @@ def save_noise_decisions(decisions: List[Dict[str, Any]], raw_signals_lookup: Op
         logger.warning(f"PostgreSQL save_noise_decisions skipped/failed (continuing): {db_err}")
 
 
+def _load_flat_file_event_anchors(companies: List[str]) -> Dict[Tuple[str, str], str]:
+    """Load (company_lower, anchor_key) -> event_id mappings from local events.json as fallback."""
+    norm_companies = {str(c).strip().lower() for c in companies if str(c).strip()}
+    if not norm_companies:
+        return {}
+    default_events_file = _get_data_dir() / "events.json"
+    if not default_events_file.exists():
+        return {}
+    try:
+        with open(default_events_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        ev_list = data if isinstance(data, list) else data.get("events", []) if isinstance(data, dict) else []
+    except Exception:
+        return {}
+    anchors_map: Dict[Tuple[str, str], str] = {}
+    for ev in ev_list:
+        if not isinstance(ev, dict):
+            continue
+        eid = ev.get("event_id")
+        comp_lower = str(ev.get("company") or ev.get("company_name") or "").strip().lower()
+        if not eid or comp_lower not in norm_companies:
+            continue
+        ev_anchors = ev.get("anchors") or []
+        if not ev_anchors and ev.get("raw_signals"):
+            try:
+                from src.event_consolidator import extract_event_anchors
+                ev_anchors = list(extract_event_anchors(ev))
+            except Exception:
+                ev_anchors = []
+        for a in ev_anchors:
+            if a:
+                anchors_map.setdefault((comp_lower, a), eid)
+    return anchors_map
+
+
 def get_event_anchors_for_companies(companies: List[str]) -> Dict[Tuple[str, str], str]:
     """
     Fetch persisted (company_lower, anchor_key) -> event_id mappings from PostgreSQL
-    for cross-run incremental event consolidation. Returns {} in dry-run mode or if
-    the event_anchors table is unavailable.
+    for cross-run incremental event consolidation, falling back to local events.json
+    anchors in dry-run mode or if PostgreSQL is unavailable.
     """
-    if not companies or is_dry_run():
+    if not companies:
         return {}
+    if is_dry_run():
+        return _load_flat_file_event_anchors(companies)
     norm_companies = sorted({str(c).strip().lower() for c in companies if str(c).strip()})
     if not norm_companies:
         return {}
@@ -803,8 +840,119 @@ def get_event_anchors_for_companies(companies: List[str]) -> Dict[Tuple[str, str
             rows = cur.fetchall()
             return {(row[0], row[1]): row[2] for row in rows if row and row[0] and row[1] and row[2]}
     except Exception as e:
-        logger.debug(f"get_event_anchors_for_companies skipped/failed (continuing without DB anchors): {e}")
-        return {}
+        logger.warning(f"get_event_anchors_for_companies DB lookup failed, falling back to flat-file anchors: {e}")
+        return _load_flat_file_event_anchors(companies)
+
+
+def resolve_event_id(event_id: str) -> str:
+    """Resolve a legacy or merged event_id to its canonical event_id via event_aliases."""
+    if not event_id or is_dry_run():
+        return event_id
+    try:
+        with get_readonly_cursor() as cur:
+            cur.execute(
+                "SELECT canonical_event_id FROM event_aliases WHERE old_event_id = %s;",
+                (event_id,),
+            )
+            row = cur.fetchone()
+            return row[0] if row and row[0] else event_id
+    except Exception:
+        return event_id
+
+
+def _merge_events_for_flat_file(target_path: Path, new_events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Merge new consolidated events into existing flat-file events by event_id
+    and drop secondary events absorbed via merged_from_event_ids.
+    """
+    existing_events: List[Dict[str, Any]] = []
+    if target_path.exists():
+        try:
+            with open(target_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, list):
+                    existing_events = loaded
+                elif isinstance(loaded, dict) and isinstance(loaded.get("events"), list):
+                    existing_events = loaded["events"]
+        except Exception:
+            existing_events = []
+
+    by_id: Dict[str, Dict[str, Any]] = {}
+    for ev in existing_events:
+        if isinstance(ev, dict) and ev.get("event_id"):
+            by_id[ev["event_id"]] = dict(ev)
+
+    absorbed_ids: Set[str] = set()
+    for ev in new_events:
+        eid = ev.get("event_id")
+        if not eid:
+            continue
+        for old_eid in ev.get("merged_from_event_ids", []) or []:
+            if old_eid and old_eid != eid:
+                absorbed_ids.add(old_eid)
+                old_ev = by_id.pop(old_eid, None)
+                if old_ev:
+                    ev_sigs = list(ev.get("raw_signals", []))
+                    seen_sig_ids = {s.get("id") for s in ev_sigs if s.get("id")}
+                    for s in old_ev.get("raw_signals", []):
+                        sid = s.get("id")
+                        if not sid or sid not in seen_sig_ids:
+                            ev_sigs.append(s)
+                            if sid:
+                                seen_sig_ids.add(sid)
+                    ev = dict(ev)
+                    ev["raw_signals"] = ev_sigs
+
+        prev = by_id.get(eid)
+        if not prev:
+            by_id[eid] = dict(ev)
+            continue
+
+        merged = dict(prev)
+        # Merge raw_signals deduplicated by id (or title+url fallback)
+        merged_sigs = list(prev.get("raw_signals", []))
+        seen_keys = {
+            s.get("id") or f"{s.get('source', '')}::{s.get('url', '')}::{s.get('title', '')}"
+            for s in merged_sigs
+        }
+        for s in ev.get("raw_signals", []):
+            s_key = s.get("id") or f"{s.get('source', '')}::{s.get('url', '')}::{s.get('title', '')}"
+            if s_key not in seen_keys:
+                merged_sigs.append(s)
+                seen_keys.add(s_key)
+        merged["raw_signals"] = merged_sigs
+        merged["corroboration_count"] = max(len(merged_sigs), prev.get("corroboration_count", 1), ev.get("corroboration_count", 1))
+        merged["contributing_sources"] = sorted(
+            set(prev.get("contributing_sources", [])) | set(ev.get("contributing_sources", []))
+        )
+        urls: List[str] = []
+        for u in list(prev.get("source_urls", [])) + list(ev.get("source_urls", [])):
+            if u and u not in urls:
+                urls.append(u)
+        merged["source_urls"] = urls
+        merged["anchors"] = sorted(set(prev.get("anchors", [])) | set(ev.get("anchors", [])))
+
+        early_vals = [v for v in (prev.get("earliest_source_at"), prev.get("first_detected_at"), ev.get("earliest_source_at"), ev.get("first_detected_at")) if v]
+        if early_vals:
+            earliest = min(early_vals)
+            merged["earliest_source_at"] = earliest
+            merged["first_detected_at"] = earliest
+        late_vals = [v for v in (prev.get("latest_detected_at"), ev.get("latest_detected_at")) if v]
+        if late_vals:
+            merged["latest_detected_at"] = max(late_vals)
+        pub_vals = [v for v in (prev.get("published_at"), ev.get("published_at")) if v]
+        if pub_vals:
+            merged["published_at"] = max(pub_vals)
+        if merged.get("corroboration_count", 1) >= 2 or prev.get("fact_confidence") == "High" or ev.get("fact_confidence") == "High":
+            merged["fact_confidence"] = "High"
+        by_id[eid] = merged
+
+    for old_eid in absorbed_ids:
+        by_id.pop(old_eid, None)
+
+    result = list(by_id.values())
+    result.sort(key=lambda e: e.get("published_at") or "0000-00-00", reverse=True)
+    return result
 
 
 def save_events(
@@ -960,6 +1108,66 @@ def save_events(
                     except Exception as e:
                         logger.debug(f"event_anchors write skipped/failed (non-critical): {e}")
 
+                # Handle bridging merges: record event_aliases and migrate FKs to canonical event_id
+                merge_pairs = [
+                    (old_eid, ev["event_id"])
+                    for ev in events
+                    if ev.get("event_id")
+                    for old_eid in (ev.get("merged_from_event_ids") or [])
+                    if old_eid and old_eid != ev["event_id"]
+                ]
+                if merge_pairs:
+                    try:
+                        cur.execute("SAVEPOINT sp_event_merge;")
+                        for old_eid, canonical_eid in merge_pairs:
+                            cur.execute(
+                                """
+                                INSERT INTO event_aliases (old_event_id, canonical_event_id)
+                                VALUES (%s, %s)
+                                ON CONFLICT (old_event_id) DO UPDATE
+                                SET canonical_event_id = EXCLUDED.canonical_event_id,
+                                    merged_at = NOW();
+                                """,
+                                (old_eid, canonical_eid),
+                            )
+                            cur.execute(
+                                """
+                                INSERT INTO event_signals (event_id, signal_id)
+                                SELECT %s, signal_id FROM event_signals WHERE event_id = %s
+                                ON CONFLICT (event_id, signal_id) DO NOTHING;
+                                """,
+                                (canonical_eid, old_eid),
+                            )
+                            cur.execute("DELETE FROM event_signals WHERE event_id = %s;", (old_eid,))
+                            cur.execute(
+                                "UPDATE event_anchors SET event_id = %s WHERE event_id = %s;",
+                                (canonical_eid, old_eid),
+                            )
+                            cur.execute(
+                                """
+                                UPDATE findings f
+                                SET event_id = %s
+                                WHERE f.event_id = %s
+                                  AND NOT EXISTS (
+                                      SELECT 1 FROM findings f2
+                                      WHERE f2.tenant_id = f.tenant_id AND f2.event_id = %s
+                                  );
+                                """,
+                                (canonical_eid, old_eid, canonical_eid),
+                            )
+                            cur.execute("DELETE FROM findings WHERE event_id = %s;", (old_eid,))
+                            cur.execute(
+                                "UPDATE consolidated_events SET merged_into_event_id = %s WHERE event_id = %s;",
+                                (canonical_eid, old_eid),
+                            )
+                        cur.execute("RELEASE SAVEPOINT sp_event_merge;")
+                    except Exception as merge_err:
+                        try:
+                            cur.execute("ROLLBACK TO SAVEPOINT sp_event_merge;")
+                        except Exception:
+                            pass
+                        logger.warning(f"Bridging event merge skipped/failed (non-critical): {merge_err}")
+
                 # Recompute aggregate metadata from the full event_signals + raw_signals union
                 # so attaching new signals to an existing event_id merges instead of overwriting.
                 affected_eids = list({ev["event_id"] for ev in events if ev.get("event_id")})
@@ -1016,8 +1224,9 @@ def save_events(
     if filepath:
         target_path = Path(filepath)
         target_path.parent.mkdir(parents=True, exist_ok=True)
+        merged_flat = _merge_events_for_flat_file(target_path, events)
         with open(target_path, "w", encoding="utf-8") as f:
-            json.dump(events, f, indent=2, ensure_ascii=False)
+            json.dump(merged_flat, f, indent=2, ensure_ascii=False)
         return target_path
 
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -1027,8 +1236,9 @@ def save_events(
     with open(timestamped_file, "w", encoding="utf-8") as f:
         json.dump(events, f, indent=2, ensure_ascii=False)
 
+    merged_default = _merge_events_for_flat_file(default_events_file, events)
     with open(default_events_file, "w", encoding="utf-8") as f:
-        json.dump(events, f, indent=2, ensure_ascii=False)
+        json.dump(merged_default, f, indent=2, ensure_ascii=False)
 
     return timestamped_file
 

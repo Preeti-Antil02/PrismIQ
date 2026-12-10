@@ -182,7 +182,7 @@ def test_100_percent_signal_preservation_invariant():
 
 
 def test_root_signal_event_id_anchoring():
-    """Verify that event_id is strictly anchored to the earliest-detected signal in the cluster."""
+    """Verify that event_id is order-independent and uses min(sig_id) independent of published_at."""
     sig_early = {
         "company": "Vercel",
         "source": "news",
@@ -202,16 +202,21 @@ def test_root_signal_event_id_anchoring():
     # Test order independence: whether early comes first or second, event_id must be identical
     events_1 = event_consolidator.run([sig_early, sig_late])
     events_2 = event_consolidator.run([sig_late, sig_early])
-    
+
     assert len(events_1) == 1
     assert len(events_2) == 1
     assert events_1[0]["event_id"] == events_2[0]["event_id"]
-    
-    # Root signal ID should be from sig_early
-    expected_root_sig = event_consolidator._generate_signal_id(
+
+    # Root signal ID should be min(sig_id) independent of published_at
+    sig_id_early = event_consolidator._generate_signal_id(
         "Vercel", "news", "https://dev.to/promptway/vercel-shipped-is-agenticcom",
         "Vercel Shipped is-agentic.com. Here Is How the Scoreboard Works", "2026-08-21T21:41:49Z"
     )
+    sig_id_late = event_consolidator._generate_signal_id(
+        "Vercel", "news", "https://is-agentic.com",
+        "Is Agentic by Vercel — AI Agent Readiness Score", "2026-08-22T05:32:38Z"
+    )
+    expected_root_sig = min(sig_id_early, sig_id_late)
     assert events_1[0]["event_id"] == "evt_" + expected_root_sig.replace("sig_", "")
 
 
@@ -375,3 +380,174 @@ def test_storage_save_events_persists_anchors_and_recomputes_aggregates(tmp_path
     assert any("INSERT INTO consolidated_events" in s and "earliest_source_at" in s and "LEAST(" in s for s in sql_texts)
     assert any("INSERT INTO event_anchors" in s for s in sql_texts)
     assert any("UPDATE consolidated_events ce" in s and "FROM (" in s for s in sql_texts)
+
+
+def test_bridging_signal_tracks_merged_from_event_ids():
+    """Bridging signal matching multiple existing events records secondary IDs in merged_from_event_ids."""
+    sig_bridge = {
+        "company": "Acme",
+        "source": "news",
+        "title": "Acme fixes CVE-2026-1111 in v2.5.0",
+        "url": "https://news.example.com/acme-fix",
+        "published_at": "2026-08-25T12:00:00Z",
+        "raw_excerpt": "See https://acme.dev/advisory for CVE-2026-1111.",
+    }
+    anchors = event_consolidator.extract_signal_anchors(sig_bridge)
+    url_hash_key = next(a for a in anchors if a.startswith("url:"))
+    existing_anchors = {
+        ("acme", "cve:cve-2026-1111"): "evt_bbb",
+        ("acme", url_hash_key): "evt_aaa",
+    }
+    events = event_consolidator.run([sig_bridge], existing_anchors=existing_anchors)
+    assert len(events) == 1
+    assert events[0]["event_id"] == "evt_aaa"
+    assert events[0]["merged_from_event_ids"] == ["evt_bbb"]
+
+
+def test_get_event_anchors_falls_back_to_flat_file_on_db_error(tmp_path, monkeypatch):
+    """If DB anchor lookup fails, storage falls back to anchors in local events.json."""
+    import json
+    from contextlib import contextmanager
+    from src import storage
+
+    events_file = tmp_path / "events.json"
+    events_file.write_text(
+        json.dumps([
+            {
+                "event_id": "evt_flat_123",
+                "company": "Vercel",
+                "anchors": ["initiative:initiative_is_agentic"],
+            }
+        ]),
+        encoding="utf-8",
+    )
+
+    @contextmanager
+    def _failing_cursor():
+        raise RuntimeError("DB offline")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(storage, "is_dry_run", lambda: False)
+    monkeypatch.setattr(storage, "_get_data_dir", lambda: tmp_path)
+    monkeypatch.setattr(storage, "get_db_cursor", _failing_cursor)
+
+    anchors = storage.get_event_anchors_for_companies(["Vercel"])
+    assert anchors == {("vercel", "initiative:initiative_is_agentic"): "evt_flat_123"}
+
+
+def test_storage_save_events_merges_flat_file_by_event_id(tmp_path, monkeypatch):
+    """Flat-file save_events merges by event_id and drops absorbed secondary events."""
+    import json
+    from src import storage
+
+    monkeypatch.setattr(storage, "is_dry_run", lambda: True)
+    monkeypatch.setattr(storage, "_get_data_dir", lambda: tmp_path)
+
+    out_path = tmp_path / "events.json"
+    evt_primary = {
+        "event_id": "evt_aaa",
+        "company": "Acme",
+        "title": "Acme CVE fix",
+        "corroboration_count": 1,
+        "contributing_sources": ["github"],
+        "earliest_source_at": "2026-08-22T00:00:00Z",
+        "first_detected_at": "2026-08-22T00:00:00Z",
+        "latest_detected_at": "2026-08-22T00:00:00Z",
+        "published_at": "2026-08-22T00:00:00Z",
+        "source_urls": ["https://github.com/acme/repo/advisories/1"],
+        "anchors": ["cve:cve-2026-1111"],
+        "fact_confidence": "High",
+        "raw_signals": [{"id": "sig_1", "source": "github", "url": "https://github.com/acme/repo/advisories/1", "title": "Advisory"}],
+    }
+    evt_secondary = {
+        "event_id": "evt_bbb",
+        "company": "Acme",
+        "title": "Acme advisory blog",
+        "corroboration_count": 1,
+        "contributing_sources": ["news"],
+        "earliest_source_at": "2026-08-23T00:00:00Z",
+        "first_detected_at": "2026-08-23T00:00:00Z",
+        "latest_detected_at": "2026-08-23T00:00:00Z",
+        "published_at": "2026-08-23T00:00:00Z",
+        "source_urls": ["https://acme.dev/advisory"],
+        "anchors": ["url:abc"],
+        "fact_confidence": "Medium",
+        "raw_signals": [{"id": "sig_2", "source": "news", "url": "https://acme.dev/advisory", "title": "Blog"}],
+    }
+    storage.save_events([evt_primary, evt_secondary], filepath=out_path)
+
+    # Now a late older signal bridges evt_aaa and evt_bbb
+    evt_update = {
+        "event_id": "evt_aaa",
+        "company": "Acme",
+        "title": "Acme CVE fix",
+        "corroboration_count": 1,
+        "contributing_sources": ["news"],
+        "earliest_source_at": "2026-08-20T00:00:00Z",
+        "first_detected_at": "2026-08-20T00:00:00Z",
+        "latest_detected_at": "2026-08-24T00:00:00Z",
+        "published_at": "2026-08-24T00:00:00Z",
+        "source_urls": ["https://news.example.com/acme"],
+        "anchors": ["cve:cve-2026-1111", "url:abc"],
+        "fact_confidence": "Medium",
+        "merged_from_event_ids": ["evt_bbb"],
+        "raw_signals": [{"id": "sig_3", "source": "news", "url": "https://news.example.com/acme", "title": "News"}],
+    }
+    storage.save_events([evt_update], filepath=out_path)
+
+    saved = json.loads(out_path.read_text(encoding="utf-8"))
+    assert len(saved) == 1
+    assert saved[0]["event_id"] == "evt_aaa"
+    assert saved[0]["earliest_source_at"] == "2026-08-20T00:00:00Z"
+    assert saved[0]["corroboration_count"] == 3
+    assert {s["id"] for s in saved[0]["raw_signals"]} == {"sig_1", "sig_2", "sig_3"}
+
+
+def test_storage_save_events_executes_bridging_alias_merge(tmp_path, monkeypatch):
+    """Verify save_events records event_aliases and migrates FKs when merged_from_event_ids is present."""
+    from contextlib import contextmanager
+    from src import storage
+
+    executed_sql = []
+
+    class _DummyCursor:
+        def execute(self, sql, params=None):
+            executed_sql.append((sql, params))
+
+        def executemany(self, sql, params_seq):
+            executed_sql.append((sql, list(params_seq)))
+
+        def fetchall(self):
+            return []
+
+    @contextmanager
+    def _dummy_cursor():
+        yield _DummyCursor()
+
+    monkeypatch.setattr(storage, "is_dry_run", lambda: False)
+    monkeypatch.setattr(storage, "get_db_cursor", _dummy_cursor)
+    monkeypatch.setattr(storage, "_execute_batch", lambda cur, sql, params, page_size=200: executed_sql.append((sql, list(params))))
+
+    evt = {
+        "event_id": "evt_aaa",
+        "company": "Acme",
+        "title": "Acme CVE fix",
+        "corroboration_count": 2,
+        "contributing_sources": ["news"],
+        "earliest_source_at": "2026-08-20T00:00:00Z",
+        "latest_detected_at": "2026-08-24T00:00:00Z",
+        "published_at": "2026-08-24T00:00:00Z",
+        "url": "https://news.example.com/acme",
+        "source_urls": ["https://news.example.com/acme"],
+        "anchors": ["cve:cve-2026-1111"],
+        "fact_confidence": "High",
+        "merged_from_event_ids": ["evt_bbb"],
+        "raw_signals": [{"id": "sig_1", "company": "Acme", "source": "news", "title": "Fix", "url": "https://news.example.com/acme"}],
+    }
+    storage.save_events([evt], filepath=tmp_path / "events.json")
+
+    sql_texts = [s for s, _ in executed_sql]
+    assert any("INSERT INTO event_aliases" in s for s in sql_texts)
+    assert any("UPDATE event_anchors SET event_id" in s for s in sql_texts)
+    assert any("UPDATE findings f" in s for s in sql_texts)
+    assert any("SET merged_into_event_id" in s for s in sql_texts)
