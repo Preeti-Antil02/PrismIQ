@@ -191,7 +191,7 @@
    ============================================================ */
 .ps-hero {
   min-height: auto;
-  padding: 108px 0 42px;
+  padding: 112px 0 58px;
   position: relative;
   overflow: hidden;
   background:
@@ -360,16 +360,16 @@
 }
 
 /* Pill positions */
-.ps-p1 { left: 6%; top: 42px; }
-.ps-p2 { left: 8%; top: 130px; }
-.ps-p3 { left: 26%; top: 0; }
-.ps-p4 { left: auto; right: 24%; top: 0; }
-.ps-p5 { right: 8%; top: 44px; }
-.ps-p6 { right: 3%; top: 118px; }
-.ps-p7 { right: 5%; top: 192px; }
-.ps-p8 { right: 3%; top: 256px; }
-.ps-p9 { left: 4%; top: 256px; }
-.ps-p10 { left: 16%; top: 202px; }
+.ps-p1 { left: 8%; top: 48px; }
+.ps-p2 { left: 11%; top: 176px; }
+.ps-p3 { left: 31%; top: 0; }
+.ps-p4 { left: 52%; top: 0; }
+.ps-p5 { right: 16%; top: 35px; }
+.ps-p6 { right: 4%; top: 94px; }
+.ps-p7 { right: 4%; top: 214px; }
+.ps-p8 { right: 6%; top: 330px; }
+.ps-p9 { left: 6%; top: 340px; }
+.ps-p10 { left: 18%; top: 262px; }
 
 /* Pill color overrides */
 .ps-p1 { color: #be123c; }
@@ -412,7 +412,7 @@
 .ps-heroCenter {
   position: relative;
   z-index: 8;
-  margin-top: 12px;
+  margin-top: 0;
 }
 
 .ps-heroCenter::before {
@@ -1501,54 +1501,45 @@
 
 @media (max-width: 1366px) and (min-width: 901px) {
   .ps-hero {
-    padding: 94px 0 34px;
+    padding: 104px 0 52px;
   }
   .ps-heroPrismArea {
-    height: 275px;
+    height: 305px;
   }
   .ps-heroPrism {
-    width: 235px;
-    height: 210px;
+    width: 260px;
+    height: 230px;
   }
-  .ps-p1 { left: 3%; top: 38px; }
-  .ps-p2 { left: 5%; top: 102px; }
-  .ps-p3 { left: 22%; top: 0; }
-  .ps-p4 { left: auto; right: 20%; top: 0; }
-  .ps-p5 { right: 5%; top: 44px; }
-  .ps-p6 { right: 2%; top: 106px; }
-  .ps-p7 { right: 4%; top: 166px; }
-  .ps-p8 { right: 2%; top: 220px; }
-  .ps-p9 { left: 2%; top: 218px; }
-  .ps-p10 { left: 13%; top: 164px; }
+  .ps-p1 { left: 5%; top: 44px; }
+  .ps-p2 { left: 8%; top: 168px; }
+  .ps-p3 { left: 29%; top: 0; }
+  .ps-p4 { left: 52%; top: 0; }
+  .ps-p5 { right: 12%; top: 35px; }
+  .ps-p6 { right: 3%; top: 94px; }
+  .ps-p7 { right: 3%; top: 210px; }
+  .ps-p8 { right: 3%; top: 328px; }
+  .ps-p9 { left: 3%; top: 336px; }
+  .ps-p10 { left: 12%; top: 252px; }
 }
 
-@media (max-height: 780px) and (min-width: 901px) {
+@media (max-height: 760px) and (min-width: 901px) {
   .ps-nav {
-    top: 12px;
-    height: 58px;
+    top: 14px;
+    height: 60px;
   }
   .ps-hero {
-    padding: 84px 0 28px;
+    padding: 94px 0 42px;
   }
   .ps-heroPrismArea {
-    height: 255px;
+    height: 288px;
   }
   .ps-heroPrism {
-    width: 210px;
-    height: 185px;
+    width: 245px;
+    height: 218px;
   }
-  .ps-p1 { left: 3%; top: 34px; }
-  .ps-p2 { left: 5%; top: 96px; }
-  .ps-p3 { left: 22%; top: 0; }
-  .ps-p4 { left: auto; right: 20%; top: 0; }
-  .ps-p5 { right: 5%; top: 38px; }
-  .ps-p6 { right: 2%; top: 96px; }
-  .ps-p7 { right: 4%; top: 152px; }
-  .ps-p8 { right: 2%; top: 206px; }
-  .ps-p9 { left: 2%; top: 204px; }
-  .ps-p10 { left: 13%; top: 152px; }
-  .ps-heroCenter {
-    margin-top: 10px;
+  .ps-p10 {
+    left: 11%;
+    top: 238px;
   }
 }
 
@@ -1567,6 +1558,14 @@
     font-size: 12.5px;
     white-space: nowrap;
   }
+  .ps-p1 { left: 2%; }
+  .ps-p2 { left: 3%; }
+  .ps-p5 { right: 6%; }
+  .ps-p6 { right: 1%; }
+  .ps-p7 { right: 1%; }
+  .ps-p8 { right: 1%; top: 342px; }
+  .ps-p9 { left: 1%; top: 345px; }
+  .ps-p10 { left: 6%; top: 242px; }
   .ps-ref-flow-grid {
     grid-template-columns: 1fr 110px 1fr;
     gap: 14px;
