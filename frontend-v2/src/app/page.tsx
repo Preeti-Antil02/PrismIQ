@@ -4,10 +4,11 @@ import { useEffect } from "react";
 import "../app/public-website.css";
 import { PublicNav } from "@/components/public/PublicNav";
 import { HeroSection } from "@/components/public/HeroSection";
-import { WhySection } from "@/components/public/WhySection";
-import { HowSection } from "@/components/public/HowSection";
-import { ProductSection } from "@/components/public/ProductSection";
-import { ResearchSection } from "@/components/public/ResearchSection";
+import { TrustStrip } from "@/components/public/TrustStrip";
+import { HowItWorksRefSection } from "@/components/public/HowItWorksRefSection";
+import { CapabilitiesSection } from "@/components/public/CapabilitiesSection";
+import { OutputSection } from "@/components/public/OutputSection";
+import { EvidenceSection } from "@/components/public/EvidenceSection";
 import { CtaSection } from "@/components/public/CtaSection";
 import { PublicFooter } from "@/components/public/PublicFooter";
 
@@ -19,6 +20,7 @@ export default function PublicWebsite() {
         entries.forEach((entry) => {
           if (entry.isIntersecting) {
             entry.target.classList.add("ps-visible");
+            obs.unobserve(entry.target);
           }
         });
       },
@@ -44,10 +46,11 @@ export default function PublicWebsite() {
       <PublicNav />
       <main id="top">
         <HeroSection />
-        <WhySection />
-        <HowSection />
-        <ProductSection />
-        <ResearchSection />
+        <TrustStrip />
+        <HowItWorksRefSection />
+        <CapabilitiesSection />
+        <OutputSection />
+        <EvidenceSection />
         <CtaSection />
       </main>
       <PublicFooter />

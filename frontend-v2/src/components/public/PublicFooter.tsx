@@ -1,13 +1,13 @@
+import Link from "next/link";
+
 export function PublicFooter() {
   return (
-    <footer className="ps-footer">
-      <div className="ps-wrap ps-foot">
-        <div>© 2026 PrismIQ · Competitive intelligence &amp; decision support</div>
-        <div className="ps-footLinks">
-          <a href="#">Privacy</a>
-          <a href="#">Terms</a>
-          <a href="#">Contact</a>
-        </div>
+    <footer className="ps-ref-wrap ps-ref-footer">
+      <span>© 2026 PrismIQ. Competitive intelligence, connected.</span>
+      <div className="ps-ref-footer-links">
+        <a href="#how-it-works">How it works</a>
+        <a href="#capabilities">Capabilities</a>
+        <Link href="/app">Open app ↗</Link>
       </div>
     </footer>
   );

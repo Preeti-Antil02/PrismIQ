@@ -1,5 +1,3 @@
-import { HeroDashboard } from "./HeroDashboard";
-
 export function HeroSection() {
   return (
     <section className="ps-hero">
@@ -194,16 +192,13 @@ export function HeroSection() {
 
           <div className="ps-heroActions">
             <a className="ps-btn ps-btn-grad ps-hero-cta-btn" href="/signup">
-              Get started free →
+              Track your competitor →
             </a>
-            <a className="ps-btn ps-btn-light ps-hero-demo-btn" href="#product">
+            <a className="ps-btn ps-btn-light ps-hero-demo-btn" href="#how-it-works">
               ◉ &nbsp;Watch demo
             </a>
           </div>
         </div>
-
-        {/* Dashboard Preview */}
-        <HeroDashboard />
       </div>
     </section>
   );

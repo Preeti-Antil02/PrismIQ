@@ -1,17 +1,20 @@
+import Link from "next/link";
+
 export function CtaSection() {
   return (
-    <section id="start" className="ps-cta">
-      <div className="ps-wrap">
-        <div className="ps-ctaCard ps-reveal">
-          <span className="ps-eyebrow">Start with one company</span>
-          <h2>Turn scattered signals into a clearer picture.</h2>
-          <p>
-            Configure your first PrismIQ workspace and let the intelligence layer build around
-            the market you care about.
-          </p>
-          <a className="ps-btn ps-btn-grad" href="/signup">
-            Create my workspace →
-          </a>
+    <section className="ps-ref-cta" id="get-started">
+      <div className="ps-ref-wrap">
+        <div className="ps-ref-cta-box ps-reveal">
+          <div>
+            <div className="ps-ref-kicker" style={{ color: "#b7aaf2" }}>
+              A clearer view starts here
+            </div>
+            <h2>Bring your competitive landscape into focus.</h2>
+            <p>Start tracking the companies and competitors that matter.</p>
+          </div>
+          <Link className="ps-ref-cta-primary" href="/signup">
+            Start tracking <span>↗</span>
+          </Link>
         </div>
       </div>
     </section>

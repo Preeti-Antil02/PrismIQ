@@ -28,17 +28,17 @@ export function PublicNav() {
         <span>PrismIQ</span>
       </Link>
       <div className="ps-links">
-        <a href="#why">Why PrismIQ</a>
-        <a href="#how">How it works</a>
-        <a href="#product">Product</a>
-        <a href="#research">Research</a>
+        <a href="#top">Why PrismIQ</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#capabilities">Product</a>
+        <a href="#intelligence">Research</a>
       </div>
       <div className="ps-actions">
-        <a className="ps-btn ps-btn-light" href="#product">
+        <a className="ps-btn ps-btn-light" href="#intelligence">
           See product
         </a>
         <Link className="ps-btn ps-btn-dark" href="/signup">
-          Get started
+          Track your competitor
         </Link>
       </div>
     </nav>
