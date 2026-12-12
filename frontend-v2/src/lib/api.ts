@@ -2616,6 +2616,7 @@ export async function ingestDirectText(
 export interface OverviewMetricItem {
   value: number;
   delta: string;
+  trend?: "up" | "down" | "neutral" | string;
   label: string;
 }
 
@@ -2625,11 +2626,18 @@ export interface OverviewAttentionItem {
   logo: string;
   title: string;
   description: string;
+  why_it_matters?: string;
   impact: string;
   impact_level: "High" | "Medium" | "Low";
   department: string;
   department_icon?: string;
   date: string;
+  published_at?: string;
+  sources_count?: number;
+  contributing_sources?: string[];
+  confidence?: string;
+  url?: string;
+  raw_excerpt?: string;
 }
 
 export interface OverviewCompetitiveLandscape {
@@ -2638,10 +2646,12 @@ export interface OverviewCompetitiveLandscape {
   colors: Record<string, string>;
   months: string[];
   chart_data: Array<Record<string, any>>;
+  has_data?: boolean;
 }
 
 export interface OverviewStrategicPattern {
   id: string;
+  cluster_id?: string | null;
   tag: string;
   tag_color: "purple" | "teal" | string;
   title: string;
@@ -2651,23 +2661,86 @@ export interface OverviewStrategicPattern {
   competitors_count: number;
   description: string;
   visual_type: "trend_blocks" | "ai_bot" | string;
+  momentum_label?: string | null;
+  velocity_vector?: [number, number, number] | number[] | null;
 }
 
 export interface OverviewNextBestAction {
   id: string;
   title: string;
+  description?: string;
+  why_it_matters?: string;
+  competitor?: string;
   department: string;
   priority: string;
-  priority_level: "High" | "Medium" | "Low";
+  priority_level: "Critical" | "High" | "Medium" | "Low" | string;
   due_date: string;
   status: "In Progress" | "Planned" | "Not Started" | string;
   status_color?: string;
   icon?: "target" | "barchart" | "handshake" | string;
+  confidence?: string;
+  created_at?: string;
+}
+
+export interface OverviewExecutiveSummary {
+  headline: string;
+  why_it_matters: string;
+  what_to_do_next: string;
+  key_changes?: string[];
+  source_brief_id?: string | null;
+  source_brief_date?: string | null;
+  has_summary: boolean;
+}
+
+export interface OverviewIntelligenceCoverage {
+  status: "active" | "partial" | "syncing" | "awaiting_sync" | string;
+  status_label: string;
+  external: {
+    sources_count: number;
+    signals_count: number;
+    channels: string[];
+    last_updated: string | null;
+  };
+  internal: {
+    insights_count: number;
+    field_notes_count: number;
+    documents_count: number;
+    last_updated: string | null;
+  };
+  crm_and_reviews: {
+    deals_count: number;
+    reviews_count: number;
+    themes_count: number;
+    total_count: number;
+    last_updated: string | null;
+  };
+  coverage_quality: {
+    score: number;
+    covered_competitors: number;
+    total_competitors: number;
+    corroborated_events: number;
+    active_streams: number;
+    delta_label: string;
+  };
+}
+
+export interface OverviewSyncStatus {
+  state: "syncing" | "synchronized" | "awaiting_sync" | string;
+  is_active: boolean;
+  current_phase: string;
+  completed_companies: number;
+  total_companies: number;
+  last_synced_at: string | null;
 }
 
 export interface OverviewPayload {
   target_company: string;
+  selected_competitor?: string | null;
+  all_competitors?: string[];
+  time_range?: string;
+  time_range_label?: string;
   last_updated: string;
+  sync_status?: OverviewSyncStatus;
   headline_badge: string;
   headline_title: string;
   headline_subtitle: string;
@@ -2677,6 +2750,8 @@ export interface OverviewPayload {
     high_priority_developments: OverviewMetricItem;
     pending_actions: OverviewMetricItem;
   };
+  executive_summary?: OverviewExecutiveSummary;
+  intelligence_coverage?: OverviewIntelligenceCoverage;
   threat_overview?: {
     score: number;
     max: number;
@@ -2689,6 +2764,8 @@ export interface OverviewPayload {
   competitive_landscape: OverviewCompetitiveLandscape;
   emerging_strategic_patterns: OverviewStrategicPattern[];
   next_best_actions: OverviewNextBestAction[];
+  has_data?: boolean;
+  empty_state_message?: string;
 }
 
 export interface IntelligenceDetailPayload {
@@ -2797,10 +2874,12 @@ export interface IntelligenceDetailPayload {
 export async function fetchOverview(
   company: string = "Flipkart",
   range: string = "6m",
-  tenantId?: string
+  tenantId?: string,
+  competitor?: string
 ): Promise<OverviewPayload> {
   const params = new URLSearchParams({ company, range, target_company: company });
   if (tenantId) params.set("tenant_id", tenantId);
+  if (competitor && competitor !== "ALL") params.set("competitor", competitor);
 
   const baseUrl = typeof window !== "undefined"
     ? `/api/overview?${params.toString()}`

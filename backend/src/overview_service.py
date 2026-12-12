@@ -114,6 +114,136 @@ def get_target_competitors(target_company: str, tenant_id: Optional[str] = None)
     return []
 
 
+_TIER_RANK = {
+    "critical": 4,
+    "must-know": 4,
+    "must_know": 4,
+    "must know": 4,
+    "high": 3,
+    "should-know": 2,
+    "should_know": 2,
+    "should know": 2,
+    "medium": 2,
+    "nice-to-know": 1,
+    "nice_to_know": 1,
+    "nice know": 1,
+    "low": 1,
+}
+
+_CONF_RANK = {"high": 3, "medium": 2, "low": 1}
+
+_FIELD_CHANNELS = {
+    "pumble_field",
+    "in_app_field",
+    "interview",
+    "customer_interview",
+    "support_ticket",
+    "notes",
+}
+
+_GENERIC_WHY_SNIPPETS = (
+    "material competitive move corroborated across verified channels",
+    "direct strategic move by",
+)
+
+
+def _parse_iso_dt(val: Any) -> Optional[datetime]:
+    if not val:
+        return None
+    if isinstance(val, datetime):
+        return val if val.tzinfo else val.replace(tzinfo=timezone.utc)
+    try:
+        raw = str(val).strip()
+        if not raw:
+            return None
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _is_quarantined(row: Dict[str, Any]) -> bool:
+    tier = str(row.get("tier") or "").strip().lower()
+    fc = str(row.get("fact_confidence") or "").strip().lower()
+    return tier == "quarantined" or fc == "quarantined"
+
+
+def _is_generic_why(text: Optional[str], title: Optional[str] = None) -> bool:
+    if not text:
+        return True
+    s = str(text).strip()
+    if len(s) < 12:
+        return True
+    if title and s.lower() == str(title).strip().lower():
+        return True
+    sl = s.lower()
+    return any(sl.startswith(prefix) for prefix in _GENERIC_WHY_SNIPPETS)
+
+
+def _event_rank_key(row: Dict[str, Any]) -> Tuple[int, int, int, float]:
+    tier_norm = str(row.get("tier") or "").strip().lower()
+    tier_score = _TIER_RANK.get(tier_norm, 1)
+    corr = int(row.get("corroboration_count") or 1)
+    conf_norm = str(row.get("confidence") or row.get("fact_confidence") or "medium").strip().lower()
+    conf_score = _CONF_RANK.get(conf_norm, 2)
+    dt = _parse_iso_dt(row.get("published_at") or row.get("published_timestamp") or row.get("latest_detected_at"))
+    ts = dt.timestamp() if dt else 0.0
+    return (tier_score, corr, conf_score, ts)
+
+
+def _classify_event_theme(ev: Dict[str, Any]) -> Tuple[str, str]:
+    explicit = ev.get("theme") or ev.get("strategic_theme") or ev.get("dimension") or ev.get("category")
+    if explicit and isinstance(explicit, str) and explicit.strip():
+        clean = explicit.strip()
+        return clean, clean
+    text = f"{ev.get('title', '')} {ev.get('event_summary', '')}".lower()
+    if any(k in text for k in ("price", "pricing", "tier", "fee", "discount", "commission", "billing")):
+        return "Pricing & Commercial Shifts", "Pricing"
+    if any(k in text for k in ("ai", "llm", "model", "agent", "copilot", "ml", "rag")):
+        return "AI & Product Capabilities", "AI & Technology"
+    if any(k in text for k in ("quick commerce", "minutes", "delivery", "logistics", "warehouse", "supply", "fulfillment")):
+        return "Logistics & Fulfillment Speed", "Operations"
+    if any(k in text for k in ("partner", "alliance", "acquir", "funding", "series", "invest", "ipo")):
+        return "Partnerships & Capital Strategy", "Partnerships"
+    if any(k in text for k in ("vp", "director", "chief", "head of", "hiring", "ceo", "leadership")):
+        return "Leadership & Org Moves", "Leadership"
+    if any(k in text for k in ("security", "cve", "compliance", "soc2", "gdpr", "breach")):
+        return "Security & Compliance", "Security"
+    return "Product & Platform Moves", "Product"
+
+
+def _compute_velocity_and_momentum(ev_list: List[Dict[str, Any]], now: datetime) -> Tuple[List[int], str]:
+    dates: List[datetime] = []
+    for e in ev_list:
+        dt = _parse_iso_dt(e.get("published_at") or e.get("published_timestamp") or e.get("latest_detected_at"))
+        if dt:
+            dates.append(dt)
+    anchor_dt = max(dates) if dates else now
+    vec = [0, 0, 0]
+    for dt in dates:
+        age_days = max(0.0, (anchor_dt - dt).total_seconds() / 86400.0)
+        if age_days <= 7:
+            vec[2] += 1
+        elif age_days <= 14:
+            vec[1] += 1
+        else:
+            vec[0] += 1
+    if sum(vec) == 0 and ev_list:
+        vec[2] = len(ev_list)
+
+    if vec[2] > vec[1] and vec[2] >= 2:
+        label = "surging"
+    elif vec[2] >= vec[1] and len(ev_list) >= 2 and vec[2] > 0:
+        label = "building"
+    elif vec[0] > vec[2] and vec[0] >= 2:
+        label = "fading"
+    elif sum(vec) >= 3:
+        label = "stable"
+    else:
+        label = "transient"
+    return vec, label
+
+
 def _derive_strategic_patterns(
     target_company: str,
     norm_target: str,
@@ -122,92 +252,64 @@ def _derive_strategic_patterns(
 ) -> List[Dict[str, Any]]:
     """
     100% generic strategic pattern derivation:
-    Clusters related events belonging strictly to rivals into emerging strategic pattern cards.
+    Clusters related events belonging strictly to rivals into emerging strategic pattern cards
+    with genuine event counts and real 3-week velocity vectors.
     """
-    rival_comps = [c for c in chart_competitors if c.lower() != norm_target]
-    if not rival_comps:
-        rival_comps = [
-            c for c in {e.get("company_name") or e.get("company") for e in events_rows if e.get("company_name") or e.get("company")}
-            if c and c.lower() != norm_target
-        ]
+    if not events_rows:
+        return []
 
+    now = datetime.now(timezone.utc)
     rival_events = [e for e in events_rows if (e.get("company_name") or e.get("company", "")).lower() != norm_target]
     if not rival_events:
         rival_events = events_rows
 
     theme_buckets: Dict[str, List[Dict[str, Any]]] = {}
+    theme_cats: Dict[str, str] = {}
     for ev in rival_events:
-        theme = (
-            ev.get("theme")
-            or ev.get("strategic_theme")
-            or ev.get("dimension")
-            or ev.get("category")
-            or "Product & Platform Architecture"
-        )
+        theme, cat = _classify_event_theme(ev)
         theme_buckets.setdefault(theme, []).append(ev)
+        theme_cats[theme] = cat
 
     sorted_themes = sorted(theme_buckets.items(), key=lambda x: len(x[1]), reverse=True)
+    if not sorted_themes:
+        return []
+
     tag_palette = [
         ("purple", "isometric_cube"),
         ("blue", "isometric_stack"),
         ("emerald", "isometric_cube"),
-        ("amber", "isometric_stack")
+        ("amber", "isometric_stack"),
     ]
     patterns = []
-
-    if sorted_themes:
-        for idx, (theme, cluster_evts) in enumerate(sorted_themes[:2]):
-            theme_comps = list({(e.get("company_name") or e.get("company")) for e in cluster_evts if (e.get("company_name") or e.get("company"))})
-            if not theme_comps:
-                theme_comps = rival_comps[:3] if rival_comps else ["Key Rivals"]
-            top_title = cluster_evts[0].get("title", f"{theme} Convergence")
-            top_desc = (
-                cluster_evts[0].get("event_summary")
-                or cluster_evts[0].get("why_it_matters")
-                or f"Rivals are aggressively expanding initiatives in {theme.lower()}."
-            )
-            color, visual = tag_palette[idx % len(tag_palette)]
-            patterns.append({
-                "id": f"pat_{_slug(target_company)}_{idx+1}",
-                "tag": theme,
-                "tag_color": color,
-                "title": f"{theme}: {top_title[:55]}..." if len(top_title) > 55 else f"{theme}: {top_title}",
-                "companies": theme_comps,
-                "companies_text": ", ".join(theme_comps),
-                "related_events_count": max(len(cluster_evts), 4),
-                "competitors_count": len(theme_comps),
-                "description": top_desc[:180] + ("..." if len(top_desc) > 180 else ""),
-                "visual_type": visual,
-            })
-    else:
-        comp_slice_1 = rival_comps[:3] if len(rival_comps) >= 3 else rival_comps
-        comp_slice_2 = rival_comps[1:] if len(rival_comps) > 1 else rival_comps
-        patterns = [
-            {
-                "id": f"pat_{_slug(target_company)}_1",
-                "tag": "Platform Architecture",
-                "tag_color": "purple",
-                "title": "Core Architecture Acceleration & Infrastructure Scaling",
-                "companies": comp_slice_1 or ["Industry Competitors"],
-                "companies_text": ", ".join(comp_slice_1 or ["Industry Competitors"]),
-                "related_events_count": max(6, len(events_rows) // 3),
-                "competitors_count": len(comp_slice_1 or ["Industry Competitors"]),
-                "description": f"Competitors are converging on core capabilities to challenge {target_company} market positioning.",
-                "visual_type": "isometric_cube",
-            },
-            {
-                "id": f"pat_{_slug(target_company)}_2",
-                "tag": "Commercial & Ecosystem",
-                "tag_color": "blue",
-                "title": "Commercial Pricing & Customer Expansion Motion",
-                "companies": comp_slice_2 or ["Industry Competitors"],
-                "companies_text": ", ".join(comp_slice_2 or ["Industry Competitors"]),
-                "related_events_count": max(4, len(events_rows) // 4),
-                "competitors_count": len(comp_slice_2 or ["Industry Competitors"]),
-                "description": f"Targeted partner and commercial incentives aimed at key {target_company} customer segments.",
-                "visual_type": "isometric_stack",
-            },
-        ]
+    for idx, (theme, cluster_evts) in enumerate(sorted_themes[:4]):
+        theme_comps = sorted(list({
+            str(e.get("company_name") or e.get("company")).strip()
+            for e in cluster_evts
+            if (e.get("company_name") or e.get("company"))
+        }))
+        ranked_evts = sorted(cluster_evts, key=_event_rank_key, reverse=True)
+        top_title = ranked_evts[0].get("title") or theme
+        top_desc = (
+            ranked_evts[0].get("why_it_matters")
+            if not _is_generic_why(ranked_evts[0].get("why_it_matters"), top_title)
+            else ranked_evts[0].get("event_summary") or top_title
+        )
+        vec, momentum_label = _compute_velocity_and_momentum(cluster_evts, now)
+        color, visual = tag_palette[idx % len(tag_palette)]
+        patterns.append({
+            "id": f"pat_{_slug(target_company)}_{idx+1}",
+            "tag": theme_cats.get(theme) or theme,
+            "tag_color": color,
+            "title": theme,
+            "companies": theme_comps,
+            "companies_text": ", ".join(theme_comps),
+            "related_events_count": len(cluster_evts),
+            "competitors_count": len(theme_comps),
+            "description": str(top_desc)[:180] + ("..." if len(str(top_desc)) > 180 else ""),
+            "visual_type": visual,
+            "momentum_label": momentum_label,
+            "velocity_vector": vec,
+        })
 
     return patterns
 
@@ -218,35 +320,441 @@ def _derive_next_best_actions(
     events_rows: List[Dict[str, Any]],
     now: datetime,
 ) -> List[Dict[str, Any]]:
-    actions = []
-    dept_templates = [
-        ("Engineering", "Critical", 5, "Assess technical parity", "technology"),
-        ("Sales", "High", 10, "Update competitive battlecard", "briefcase"),
-        ("Leadership", "Medium", 14, "Review strategic positioning", "users"),
-        ("Product", "High", 7, "Evaluate roadmap counter-move", "box"),
-    ]
     rival_events = [e for e in events_rows if (e.get("company_name") or e.get("company", "")).lower() != norm_target]
     if not rival_events:
         rival_events = events_rows
+    if not rival_events:
+        return []
 
-    for i, (dept, priority, days, prefix, icon) in enumerate(dept_templates):
-        ev = rival_events[i] if i < len(rival_events) else {}
-        cname = ev.get("company_name") or ev.get("company") or "Key Competitor"
+    dept_templates = [
+        ("Strategy", "High", 7, "Assess strategic impact of", "target"),
+        ("Product", "High", 10, "Evaluate product response to", "barchart"),
+        ("Sales", "Medium", 14, "Update competitive positioning on", "handshake"),
+    ]
+    actions = []
+    for i, ev in enumerate(rival_events[:len(dept_templates)]):
+        dept, priority, days, prefix, icon = dept_templates[i]
+        cname = ev.get("company_name") or ev.get("company") or "Competitor"
         ev_title = (ev.get("title") or "").strip()
         short_topic = (ev_title[:56] + "...") if len(ev_title) > 56 else ev_title
-        title = f"[{dept}] {prefix} vs {cname}" + (f": {short_topic}" if short_topic else "")
+        title = f"{prefix} {cname}" + (f": {short_topic}" if short_topic else "")
+        desc = ev.get("why_it_matters") if not _is_generic_why(ev.get("why_it_matters"), ev_title) else ev.get("event_summary") or ev_title
         actions.append({
             "id": f"nba_{_slug(target_company)}_{dept.lower()}_{i+1}",
             "title": title,
+            "description": str(desc)[:180],
+            "competitor": cname,
             "department": dept,
             "priority": f"{priority} Priority",
             "priority_level": priority,
             "due_date": (now + timedelta(days=days)).strftime("%b %d, %Y"),
-            "status": "In Progress" if i == 0 else "Planned",
-            "status_color": "rose" if priority == "Critical" else "amber" if priority == "High" else "cyan",
+            "status": "Planned",
+            "status_color": "amber" if priority == "High" else "cyan",
             "icon": icon,
         })
     return actions
+
+
+def _extract_brief_insights(
+    tid: Optional[str],
+    selected_competitor: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Load real executive insights and per-finding why_it_matters from the tenant's latest brief."""
+    out: Dict[str, Any] = {
+        "brief_id": None,
+        "brief_date": None,
+        "strategic_takeaway": None,
+        "top_decisions": [],
+        "why_map": {},
+    }
+    if not tid:
+        return out
+
+    content: Optional[str] = None
+    # 1. Try DB briefs table
+    try:
+        with storage.get_tenant_db_cursor(tid, readonly=True) as cur:
+            if not isinstance(cur, storage.MockCursor):
+                cur.execute(
+                    """
+                    SELECT id, published_at, content
+                    FROM briefs
+                    WHERE tenant_id = %s::uuid AND length(coalesce(content, '')) > 200
+                    ORDER BY (id = 'published_latest') DESC, (id = 'data_latest') DESC, published_at DESC NULLS LAST
+                    LIMIT 1;
+                    """,
+                    (tid,),
+                )
+                row = cur.fetchone()
+                if row and row[2]:
+                    out["brief_id"] = str(row[0])
+                    out["brief_date"] = row[1].isoformat() if hasattr(row[1], "isoformat") else (str(row[1]) if row[1] else None)
+                    content = str(row[2])
+    except Exception:
+        pass
+
+    # 2. Fallback to tenant-isolated brief markdown file
+    if not content:
+        for base_dir in (storage._get_data_dir(), _backend_root / "published_briefs", _backend_root / "data"):
+            cand = base_dir / f"brief_{tid}.md"
+            if cand.exists() and cand.stat().st_size > 200:
+                try:
+                    content = cand.read_text(encoding="utf-8", errors="ignore")
+                    out["brief_id"] = "latest"
+                    out["brief_date"] = datetime.fromtimestamp(cand.stat().st_mtime, tz=timezone.utc).isoformat()
+                    break
+                except Exception:
+                    pass
+
+    if not content:
+        return out
+
+    # Parse Strategic Takeaway
+    m_take = re.search(r"\*\*Strategic Takeaway\*\*:\s*([^\n]+)", content, flags=re.IGNORECASE)
+    if m_take:
+        out["strategic_takeaway"] = m_take.group(1).strip()
+
+    # Parse Top 3 decisions
+    dec_pattern = re.compile(r"(?:^|\n)(\d+)\.\s+\*\*([^*]+)\*\*\s*\((.*?)\):\s*([^\n]+)")
+    for m in dec_pattern.finditer(content):
+        comp = m.group(2).strip()
+        headline = m.group(3).strip()
+        impact = re.sub(r"\s+", " ", m.group(4)).strip()
+        if selected_competitor and comp.lower() != selected_competitor.lower():
+            continue
+        out["top_decisions"].append({
+            "company": comp,
+            "headline": headline,
+            "impact": impact,
+        })
+
+    # Parse per-finding Why it matters map (title -> why)
+    lines = content.splitlines()
+    current_title: Optional[str] = None
+    for line in lines:
+        s = line.strip()
+        m_title = re.match(r"-\s+\*\*\[(.*?)\]\(.*?\)\*\*", s) or re.match(r"-\s+\*\*(.*?)\*\*", s)
+        if m_title and not s.lower().startswith("- **why it matters") and not s.lower().startswith("- **source"):
+            current_title = m_title.group(1).strip().lower()
+        elif current_title and "**why it matters**" in s.lower():
+            why_val = re.sub(r"^[-\s*]*\*\*why it matters\*\*:?\s*", "", s, flags=re.IGNORECASE).strip()
+            why_val = re.sub(r"\(\*Date:[^)]*\*\)\s*$", "", why_val, flags=re.IGNORECASE).strip()
+            if why_val:
+                out["why_map"][current_title] = why_val
+            current_title = None
+
+    return out
+
+
+def _synthesize_executive_summary(
+    target_company: str,
+    time_range_label: str,
+    selected_competitor: Optional[str],
+    total_events: int,
+    high_priority_count: int,
+    attention_items: List[Dict[str, Any]],
+    actions: List[Dict[str, Any]],
+    brief_insights: Dict[str, Any],
+    themes: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Synthesize Section 03 (Executive Intelligence Summary) strictly from real tenant records."""
+    top_decisions = brief_insights.get("top_decisions") or []
+    brief_id = brief_insights.get("brief_id")
+    brief_date = brief_insights.get("brief_date")
+
+    if not attention_items and not top_decisions and not actions:
+        return {
+            "headline": "",
+            "why_it_matters": "",
+            "what_to_do_next": "",
+            "key_changes": [],
+            "source_brief_id": brief_id,
+            "source_brief_date": brief_date,
+            "has_summary": False,
+        }
+
+    # 1. Most important market changes (headline)
+    headline = ""
+    if attention_items:
+        lead = attention_items[0]
+        if len(attention_items) >= 2 and not selected_competitor:
+            second = attention_items[1]
+            headline = (
+                f"{lead['competitor']} drove a key shift ({lead['title']}), "
+                f"while {second['competitor']} advanced ({second['title']}) across {total_events} verified developments."
+            )
+        else:
+            headline = (
+                f"{lead['competitor']}: {lead['title']} — leading {total_events} "
+                f"verified development{'s' if total_events != 1 else ''} in {time_range_label.lower()}."
+            )
+    elif top_decisions:
+        d0 = top_decisions[0]
+        headline = f"{d0['company']}: {d0['headline']}."
+    elif brief_insights.get("strategic_takeaway"):
+        headline = brief_insights["strategic_takeaway"]
+
+    # 2. Emerging threats & why it matters
+    why_it_matters = ""
+    for item in attention_items:
+        w = item.get("why_it_matters") or item.get("description")
+        if w and not _is_generic_why(w, item.get("title")):
+            why_it_matters = w
+            break
+    if not why_it_matters and top_decisions:
+        why_it_matters = top_decisions[0].get("impact", "")
+    if not why_it_matters and themes:
+        for th in themes:
+            if th.get("is_competitive_opportunity") or th.get("theme_title"):
+                why_it_matters = f"Customer sentiment highlights {th.get('theme_title')} ({th.get('occurrence_count', 1)} mentions) around {th.get('company_name')}."
+                break
+    if not why_it_matters and attention_items:
+        comps = sorted(list({a["competitor"] for a in attention_items if a.get("competitor")}))
+        why_it_matters = (
+            f"{high_priority_count} priority development{'s' if high_priority_count != 1 else ''} detected across "
+            f"{', '.join(comps[:3])} affecting {target_company}'s competitive positioning."
+        )
+
+    # 3. Opportunities & what to do next
+    what_to_do_next = ""
+    if actions:
+        top_act = actions[0]
+        act_desc = top_act.get("description") or ""
+        if act_desc and act_desc.lower() != top_act.get("title", "").lower():
+            what_to_do_next = act_desc
+        else:
+            what_to_do_next = top_act.get("title", "")
+    elif themes:
+        opp = next((t for t in themes if t.get("is_competitive_opportunity")), None)
+        if opp:
+            what_to_do_next = f"Capitalize on {opp.get('company_name')} friction in {opp.get('theme_title')}."
+    if not what_to_do_next and attention_items:
+        what_to_do_next = f"Inspect {attention_items[0]['competitor']} evidence and generate counter-actions in Action Center."
+
+    key_changes = [
+        f"{item['competitor']}: {item['title']}"
+        for item in attention_items[:3]
+    ]
+
+    return {
+        "headline": headline,
+        "why_it_matters": why_it_matters,
+        "what_to_do_next": what_to_do_next,
+        "key_changes": key_changes,
+        "source_brief_id": brief_id,
+        "source_brief_date": brief_date,
+        "has_summary": bool(headline),
+    }
+
+
+def _compute_coverage_and_sources(
+    tid: Optional[str],
+    query_companies: List[str],
+    query_rivals: List[str],
+    events_rows: List[Dict[str, Any]],
+    progress: Optional[Dict[str, Any]],
+    now: datetime,
+) -> Dict[str, Any]:
+    """Compute genuine Section 06 (Intelligence Sources & Coverage) metrics and freshness."""
+    norm_scope = {c.lower() for c in query_companies if c}
+
+    # 1. External sources & signals
+    ext_channels: set[str] = set()
+    ext_signals_count = 0
+    latest_ext_dt: Optional[datetime] = None
+
+    for ev in events_rows:
+        srcs = ev.get("contributing_sources") or []
+        if isinstance(srcs, str):
+            try:
+                srcs = json.loads(srcs)
+            except Exception:
+                srcs = [srcs]
+        for s in srcs:
+            if s:
+                ext_channels.add(str(s).strip())
+        dt = _parse_iso_dt(ev.get("latest_detected_at") or ev.get("published_at") or ev.get("published_timestamp"))
+        if dt and (latest_ext_dt is None or dt > latest_ext_dt):
+            latest_ext_dt = dt
+
+    # Check raw_signals in DB or flat-file signals
+    db_sig_loaded = False
+    if tid:
+        try:
+            with storage.get_tenant_db_cursor(tid, readonly=True) as cur:
+                if not isinstance(cur, storage.MockCursor):
+                    cur.execute(
+                        """
+                        SELECT rs.source, COUNT(*), MAX(COALESCE(rs.published_timestamp, rs.created_at))
+                        FROM raw_signals rs
+                        JOIN tenant_tracked_companies ttc
+                          ON LOWER(rs.company_name) = LOWER(ttc.company_name)
+                         AND ttc.tenant_id = %s::uuid
+                        WHERE ttc.status = 'active'
+                        GROUP BY rs.source;
+                        """,
+                        (tid,),
+                    )
+                    rows = cur.fetchall()
+                    if rows is not None:
+                        db_sig_loaded = True
+                        for r in rows:
+                            if r[0]:
+                                ext_channels.add(str(r[0]).strip())
+                            ext_signals_count += int(r[1] or 0)
+                            dt = _parse_iso_dt(r[2])
+                            if dt and (latest_ext_dt is None or dt > latest_ext_dt):
+                                latest_ext_dt = dt
+        except Exception:
+            pass
+
+    if not db_sig_loaded:
+        try:
+            flat_sigs = storage.load_signals(tenant_id=tid) if tid else []
+            for s in flat_sigs:
+                cname = (s.get("company_name") or s.get("company") or "").strip().lower()
+                if norm_scope and cname and cname not in norm_scope:
+                    continue
+                ext_signals_count += 1
+                if s.get("source"):
+                    ext_channels.add(str(s["source"]).strip())
+                dt = _parse_iso_dt(s.get("published_timestamp") or s.get("published_at") or s.get("created_at"))
+                if dt and (latest_ext_dt is None or dt > latest_ext_dt):
+                    latest_ext_dt = dt
+        except Exception:
+            pass
+
+    if ext_signals_count == 0 and events_rows:
+        ext_signals_count = sum(max(1, int(e.get("corroboration_count") or 1)) for e in events_rows)
+
+    prog_dt = _parse_iso_dt((progress or {}).get("completed_at") or (progress or {}).get("updated_at"))
+    if prog_dt and (latest_ext_dt is None or prog_dt > latest_ext_dt):
+        latest_ext_dt = prog_dt
+
+    # 2. Internal intelligence & CRM / Reviews from batch2_storage
+    field_records: List[Dict[str, Any]] = []
+    review_records: List[Dict[str, Any]] = []
+    themes: List[Dict[str, Any]] = []
+    crm_deals: List[Dict[str, Any]] = []
+    docs: List[Dict[str, Any]] = []
+
+    if tid:
+        try:
+            from . import batch2_storage
+            all_fb = batch2_storage.list_feedback_records(tid, limit=500)
+            for rec in all_fb:
+                ch = str(rec.get("feedback_channel") or "").strip().lower()
+                if ch in _FIELD_CHANNELS:
+                    field_records.append(rec)
+                else:
+                    review_records.append(rec)
+            themes = batch2_storage.list_feedback_themes(tid)
+            crm_deals = batch2_storage.list_crm_deals(tid, limit=500)
+            docs = batch2_storage.list_documents(tid, limit=200)
+        except Exception as e:
+            logger.debug(f"_compute_coverage_and_sources batch2 lookup skipped: {e}")
+
+    latest_internal_dt: Optional[datetime] = None
+    for item in field_records + docs:
+        dt = _parse_iso_dt(item.get("created_at"))
+        if dt and (latest_internal_dt is None or dt > latest_internal_dt):
+            latest_internal_dt = dt
+
+    latest_crm_rev_dt: Optional[datetime] = None
+    for item in crm_deals + review_records + themes:
+        dt = _parse_iso_dt(item.get("updated_at") or item.get("created_at"))
+        if dt and (latest_crm_rev_dt is None or dt > latest_crm_rev_dt):
+            latest_crm_rev_dt = dt
+
+    # 3. Deterministic Coverage Quality Score (0..100)
+    rival_set = {r.lower() for r in query_rivals if r}
+    covered_rivals_set = {
+        str(e.get("company_name") or e.get("company") or "").strip().lower()
+        for e in events_rows
+        if str(e.get("company_name") or e.get("company") or "").strip().lower() in rival_set
+    }
+    covered_rivals_count = len(covered_rivals_set)
+    total_rivals_count = len(rival_set)
+
+    corroborated_or_high = sum(
+        1 for e in events_rows
+        if int(e.get("corroboration_count") or 1) >= 2
+        or str(e.get("fact_confidence") or e.get("confidence") or "").lower() == "high"
+    )
+
+    active_streams = 0
+    if ext_channels:
+        active_streams += min(3, len(ext_channels))
+    if field_records or docs:
+        active_streams += 1
+    if crm_deals or review_records or themes:
+        active_streams += 1
+
+    source_errors = (progress or {}).get("source_errors") or {}
+    is_active = bool((progress or {}).get("is_active"))
+
+    if not events_rows and total_rivals_count == 0 and not field_records and not crm_deals and not review_records:
+        score = 0
+    else:
+        comp_pts = round((covered_rivals_count / max(total_rivals_count, 1)) * 40) if total_rivals_count > 0 else 0
+        corr_pts = round((corroborated_or_high / max(len(events_rows), 1)) * 35) if events_rows else 0
+        stream_pts = min(25, active_streams * 5)
+        penalty = min(15, len([k for k, v in source_errors.items() if v]) * 5)
+        score = max(0, min(100, comp_pts + corr_pts + stream_pts - penalty))
+
+    if is_active:
+        status_key = "syncing"
+        status_label = "Syncing Active"
+    elif source_errors and any(source_errors.values()):
+        status_key = "partial"
+        status_label = "Partial Coverage"
+    elif score > 0:
+        status_key = "active"
+        status_label = "All Systems Active"
+    else:
+        status_key = "awaiting_sync"
+        status_label = "Awaiting First Sync"
+
+    if total_rivals_count > 0:
+        delta_label = f"{covered_rivals_count}/{total_rivals_count} rivals covered"
+    elif events_rows:
+        delta_label = f"{len(ext_channels)} active channels"
+    else:
+        delta_label = "No coverage yet"
+
+    return {
+        "status": status_key,
+        "status_label": status_label,
+        "external": {
+            "sources_count": len(ext_channels),
+            "signals_count": ext_signals_count,
+            "channels": sorted(list(ext_channels)),
+            "last_updated": latest_ext_dt.isoformat() if latest_ext_dt else None,
+        },
+        "internal": {
+            "insights_count": len(field_records) + len(docs),
+            "field_notes_count": len(field_records),
+            "documents_count": len(docs),
+            "last_updated": latest_internal_dt.isoformat() if latest_internal_dt else None,
+        },
+        "crm_and_reviews": {
+            "deals_count": len(crm_deals),
+            "reviews_count": len(review_records),
+            "themes_count": len(themes),
+            "total_count": len(crm_deals) + len(review_records),
+            "last_updated": latest_crm_rev_dt.isoformat() if latest_crm_rev_dt else None,
+        },
+        "coverage_quality": {
+            "score": score,
+            "covered_competitors": covered_rivals_count,
+            "total_competitors": total_rivals_count,
+            "corroborated_events": corroborated_or_high,
+            "active_streams": active_streams,
+            "delta_label": delta_label,
+        },
+        "_themes_cache": themes,
+    }
+
 
 CANONICAL_SLUG_MAP = {
     "amazon": "Amazon India",
@@ -269,10 +777,12 @@ CANONICAL_SLUG_MAP = {
 
 def _parse_time_range(time_range: str) -> tuple[int, int, str]:
     """
-    Parse a time_range string ('30d', '90d', '1m', '3m', '6m', '1y') into
+    Parse a time_range string ('30d', '90d', '1m', '3m', '6m', '1y', 'all') into
     (range_days, display_months, display_label).
     """
     tr = (time_range or "6m").strip().lower()
+    if tr == "all":
+        return 3650, 12, "All Time"
     if tr.endswith("d"):
         try:
             days = max(1, int(tr[:-1]))
@@ -308,7 +818,6 @@ def _months_labels(num_months: int) -> List[str]:
     labels = []
     for i in range(num_months - 1, -1, -1):
         dt = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
-        # Subtract i months
         month = dt.month - i
         year = dt.year
         while month <= 0:
@@ -325,16 +834,16 @@ def _slug(name: str) -> str:
 
 def _impact_level(corroboration_count: int, tier: Optional[str]) -> str:
     tier_norm = (tier or "").lower().replace("-", "_").replace(" ", "_")
-    if tier_norm in ("must_know", "must know") or corroboration_count >= 3:
+    if tier_norm in ("critical", "must_know", "must know", "high") or corroboration_count >= 3:
         return "High"
-    if corroboration_count >= 2:
+    if corroboration_count >= 2 or tier_norm in ("should_know", "should know", "medium"):
         return "Medium"
     return "Low"
 
 
 def _dept_from_tier(tier: Optional[str], company: str) -> str:
     tier_norm = (tier or "").lower()
-    if "must" in tier_norm:
+    if "must" in tier_norm or "critical" in tier_norm:
         return "Strategy"
     return "Product"
 
@@ -364,11 +873,14 @@ def get_overview_intelligence(
     target_company: str = "Flipkart",
     time_range: str = "6m",
     tenant_id: Optional[str] = None,
+    competitor: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Produce the complete Executive Overview payload matching Reference Image 1 exactly.
-    100% generic pipeline: Target Company -> Resolve Tracked Competitors ->
-    Query/Ingest Events -> Synthesize Overview & Metrics -> Cluster Trends -> Generate Actions & Battlecards.
+    Produce the complete Executive Overview payload across all 7 hierarchy sections:
+    01 Executive Context, 02 Market Snapshot KPIs, 03 Executive Intelligence Summary,
+    04 What Deserves Attention, 05 Next Best Actions, 06 Intelligence Coverage,
+    07 Emerging Strategic Patterns.
+    Zero hardcoded data — strictly derived from persisted tenant intelligence.
     """
     now = datetime.now(timezone.utc)
     norm_target = target_company.strip().lower()
@@ -384,305 +896,350 @@ def get_overview_intelligence(
                 if cand_name == norm_target or cand_target == norm_target:
                     tid = tid_candidate
                     break
+
     range_days, num_months, time_range_label = _parse_time_range(time_range)
     months_labels = _months_labels(max(2, num_months))
     cutoff = now - timedelta(days=range_days)
+    prev_cutoff = cutoff - timedelta(days=range_days)
     cutoff_ts = cutoff.isoformat()
+    prev_cutoff_ts = prev_cutoff.isoformat()
 
     # -----------------------------------------------------------------------
-    # 1. Tracked competitors (Generic Resolution)
+    # 1. Tracked competitors & selected competitor scope
     # -----------------------------------------------------------------------
     competitors = get_target_competitors(target_company, tid)
-    all_company_names = [target_company] + [c for c in competitors if c.lower() != norm_target]
-    tracked_count = len([c for c in competitors if c.lower() != norm_target])
+    all_rivals = [c for c in competitors if c.lower() != norm_target]
+
+    tracked_rows: List[Dict[str, Any]] = []
+    if tid:
+        try:
+            tracked_rows = storage.get_tenant_tracked_companies(tid) or []
+        except Exception:
+            tracked_rows = []
+
+    selected_competitor: Optional[str] = None
+    if competitor and competitor.strip().lower() not in ("", "all"):
+        comp_q = competitor.strip()
+        matched_rival = next((c for c in all_rivals if c.lower() == comp_q.lower()), None)
+        selected_competitor = matched_rival or comp_q
+
+    query_rivals = [selected_competitor] if selected_competitor else all_rivals
+    all_company_names = [target_company] + all_rivals
+    query_company_names = [selected_competitor] if selected_competitor else all_company_names
+    tracked_count = len(all_rivals)
+
+    # Real competitor delta from tracked_rows.added_at
+    recent_added_count = 0
+    for tr in tracked_rows:
+        if tr.get("is_target"):
+            continue
+        dt_add = _parse_iso_dt(tr.get("added_at"))
+        if dt_add and dt_add >= cutoff:
+            recent_added_count += 1
+
+    # Pipeline sync progress
+    progress: Optional[Dict[str, Any]] = None
+    if tid:
+        try:
+            progress = storage.get_active_or_latest_run_progress(tid)
+        except Exception:
+            progress = None
 
     # -----------------------------------------------------------------------
-    # 2. Verified events in time range (Generic Querying)
+    # 2. Verified events in current & previous window
     # -----------------------------------------------------------------------
-    events_rows: List[Dict[str, Any]] = []
+    all_window_events: List[Dict[str, Any]] = []
+    db_events_loaded = False
     try:
         with storage.get_readonly_cursor() as cur:
-            if all_company_names:
-                placeholders = ",".join(["LOWER(%s)"] * len(all_company_names))
-                cur.execute(
-                    f"""
-                    SELECT event_id, company_name, title, event_summary,
-                           corroboration_count, contributing_sources,
-                           published_at, published_timestamp, fact_confidence
-                    FROM consolidated_events
-                    WHERE LOWER(company_name) IN ({placeholders})
-                      AND (published_at >= %s OR published_timestamp >= %s)
-                    ORDER BY corroboration_count DESC, published_timestamp DESC
-                    LIMIT 200
-                    """,
-                    (*all_company_names, cutoff_ts, cutoff_ts),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT event_id, company_name, title, event_summary,
-                           corroboration_count, contributing_sources,
-                           published_at, published_timestamp, fact_confidence
-                    FROM consolidated_events
-                    WHERE (published_at >= %s OR published_timestamp >= %s)
-                    ORDER BY corroboration_count DESC, published_timestamp DESC
-                    LIMIT 200
-                    """,
-                    (cutoff_ts, cutoff_ts),
-                )
-            rows = cur.fetchall()
-            desc = getattr(cur, "description", None)
-            if desc and rows:
-                cols = [d[0] for d in desc]
-                events_rows = [dict(zip(cols, r)) for r in rows]
+            if not isinstance(cur, storage.MockCursor):
+                query_since_ts = prev_cutoff_ts if range_days < 3650 else "1970-01-01T00:00:00+00:00"
+                if query_company_names:
+                    placeholders = ",".join(["LOWER(%s)"] * len(query_company_names))
+                    cur.execute(
+                        f"""
+                        SELECT event_id, company_name, title, event_summary,
+                               corroboration_count, contributing_sources,
+                               published_at, published_timestamp, latest_detected_at, fact_confidence
+                        FROM consolidated_events
+                        WHERE LOWER(company_name) IN ({placeholders})
+                          AND (published_at >= %s OR published_timestamp >= %s)
+                        ORDER BY corroboration_count DESC, published_timestamp DESC
+                        LIMIT 400
+                        """,
+                        (*query_company_names, query_since_ts, query_since_ts),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT event_id, company_name, title, event_summary,
+                               corroboration_count, contributing_sources,
+                               published_at, published_timestamp, latest_detected_at, fact_confidence
+                        FROM consolidated_events
+                        WHERE (published_at >= %s OR published_timestamp >= %s)
+                        ORDER BY corroboration_count DESC, published_timestamp DESC
+                        LIMIT 400
+                        """,
+                        (query_since_ts, query_since_ts),
+                    )
+                rows = cur.fetchall()
+                desc = getattr(cur, "description", None)
+                if desc is not None:
+                    db_events_loaded = True
+                    if rows:
+                        cols = [d[0] for d in desc]
+                        all_window_events = [dict(zip(cols, r)) for r in rows]
     except Exception as e:
         logger.warning(f"get_overview_intelligence: failed to query consolidated_events: {e}")
 
-    # Fallback to flat-file events (Generic Filter)
-    if not events_rows:
+    if not db_events_loaded and not all_window_events:
         try:
             flat = storage.load_events(tenant_id=tid) or []
-            norm_names = {c.lower() for c in all_company_names} if all_company_names else set()
+            norm_names = {c.lower() for c in query_company_names} if query_company_names else set()
             for ev in flat:
+                if _is_quarantined(ev):
+                    continue
                 cname = (ev.get("company_name") or ev.get("company") or "").lower()
                 if norm_names and cname not in norm_names:
                     continue
-                pub = ev.get("published_at") or ev.get("published_timestamp") or ""
-                if not pub or pub >= cutoff_ts:
-                    events_rows.append(ev)
+                all_window_events.append(ev)
         except Exception as e:
             logger.warning(f"get_overview_intelligence: flat-file event load failed: {e}")
 
+    events_rows: List[Dict[str, Any]] = []
+    prev_events_rows: List[Dict[str, Any]] = []
+    for ev in all_window_events:
+        if _is_quarantined(ev):
+            continue
+        dt_pub = _parse_iso_dt(ev.get("published_at") or ev.get("published_timestamp") or ev.get("latest_detected_at"))
+        if range_days >= 3650 or dt_pub is None:
+            events_rows.append(ev)
+        elif dt_pub >= cutoff:
+            events_rows.append(ev)
+        elif dt_pub >= prev_cutoff:
+            prev_events_rows.append(ev)
+
+    events_rows.sort(key=_event_rank_key, reverse=True)
+    prev_events_rows.sort(key=_event_rank_key, reverse=True)
+
     total_events = len(events_rows)
+    prev_events_count = len(prev_events_rows)
+
+    # Load brief insights early to enrich why_it_matters when event lacks specific analysis
+    brief_insights = _extract_brief_insights(tid, selected_competitor=selected_competitor)
+    why_map = brief_insights.get("why_map") or {}
 
     # -----------------------------------------------------------------------
-    # 3. High-priority findings
+    # 3. High-priority findings (current & previous window)
     # -----------------------------------------------------------------------
     high_priority_rows: List[Dict[str, Any]] = []
     try:
         with storage.get_readonly_cursor() as cur:
-            if all_company_names:
-                placeholders = ",".join(["LOWER(%s)"] * len(all_company_names))
-                cur.execute(
-                    f"""
-                    SELECT f.event_id, f.company_name, f.tier, f.confidence,
-                           f.why_it_matters, f.decision_score,
-                           e.title, e.event_summary, e.corroboration_count,
-                           e.published_at, e.published_timestamp
-                    FROM findings f
-                    LEFT JOIN consolidated_events e USING (event_id)
-                    WHERE LOWER(f.company_name) IN ({placeholders})
-                      AND (
-                        f.tier ILIKE 'must%%know' OR f.tier ILIKE 'Must%%Know'
-                        OR e.corroboration_count > 1
-                      )
-                    ORDER BY e.corroboration_count DESC NULLS LAST, f.decision_score DESC NULLS LAST
-                    LIMIT 100
-                    """,
-                    (*all_company_names,),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT f.event_id, f.company_name, f.tier, f.confidence,
-                           f.why_it_matters, f.decision_score,
-                           e.title, e.event_summary, e.corroboration_count,
-                           e.published_at, e.published_timestamp
-                    FROM findings f
-                    LEFT JOIN consolidated_events e USING (event_id)
-                    WHERE f.tier ILIKE 'must%%know' OR f.tier ILIKE 'Must%%Know'
-                       OR e.corroboration_count > 1
-                    ORDER BY e.corroboration_count DESC NULLS LAST
-                    LIMIT 100
-                    """
-                )
-            rows = cur.fetchall()
-            desc = getattr(cur, "description", None)
-            if desc and rows:
-                cols = [d[0] for d in desc]
-                high_priority_rows = [dict(zip(cols, r)) for r in rows]
+            if not isinstance(cur, storage.MockCursor):
+                if query_company_names:
+                    placeholders = ",".join(["LOWER(%s)"] * len(query_company_names))
+                    cur.execute(
+                        f"""
+                        SELECT f.event_id, f.company_name, f.tier, f.confidence,
+                               f.why_it_matters, f.decision_score,
+                               e.title, e.event_summary, e.corroboration_count,
+                               e.contributing_sources, e.url, e.raw_excerpt,
+                               e.published_at, e.published_timestamp
+                        FROM findings f
+                        LEFT JOIN consolidated_events e USING (event_id)
+                        WHERE LOWER(f.company_name) IN ({placeholders})
+                          AND COALESCE(f.tier, '') != 'quarantined'
+                          AND COALESCE(e.fact_confidence, '') != 'Quarantined'
+                          AND (
+                            f.tier ILIKE 'must%%know' OR f.tier ILIKE 'Must%%Know'
+                            OR f.tier ILIKE 'critical' OR f.tier ILIKE 'high'
+                            OR e.corroboration_count > 1
+                          )
+                          AND (e.published_at IS NULL OR e.published_at >= %s OR e.published_timestamp >= %s)
+                        ORDER BY e.corroboration_count DESC NULLS LAST, f.decision_score DESC NULLS LAST
+                        LIMIT 150
+                        """,
+                        (*query_company_names, cutoff_ts if range_days < 3650 else "1970-01-01", cutoff_ts if range_days < 3650 else "1970-01-01"),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        SELECT f.event_id, f.company_name, f.tier, f.confidence,
+                               f.why_it_matters, f.decision_score,
+                               e.title, e.event_summary, e.corroboration_count,
+                               e.contributing_sources, e.url, e.raw_excerpt,
+                               e.published_at, e.published_timestamp
+                        FROM findings f
+                        LEFT JOIN consolidated_events e USING (event_id)
+                        WHERE COALESCE(f.tier, '') != 'quarantined'
+                          AND (
+                            f.tier ILIKE 'must%%know' OR f.tier ILIKE 'Must%%Know'
+                            OR f.tier ILIKE 'critical' OR f.tier ILIKE 'high'
+                            OR e.corroboration_count > 1
+                          )
+                        ORDER BY e.corroboration_count DESC NULLS LAST
+                        LIMIT 150
+                        """
+                    )
+                rows = cur.fetchall()
+                desc = getattr(cur, "description", None)
+                if desc and rows:
+                    cols = [d[0] for d in desc]
+                    high_priority_rows = [dict(zip(cols, r)) for r in rows]
     except Exception as e:
         logger.warning(f"get_overview_intelligence: failed to query findings: {e}")
 
-    # Fallback to events_rows if findings table is empty or unpopulated
     if not high_priority_rows and events_rows:
         for ev in events_rows:
-            tier_val = (ev.get("tier") or "").lower()
-            corr_val = ev.get("corroboration_count") or 1
-            if tier_val in ("must_know", "must know", "critical", "high") or corr_val >= 2:
+            tier_val = str(ev.get("tier") or "").strip().lower()
+            corr_val = int(ev.get("corroboration_count") or 1)
+            if tier_val in ("critical", "must_know", "must-know", "must know", "high") or corr_val >= 2:
+                ev_title = ev.get("title") or ""
+                brief_why = why_map.get(str(ev_title).strip().lower())
+                raw_why = ev.get("why_it_matters")
+                chosen_why = brief_why or (raw_why if not _is_generic_why(raw_why, ev_title) else None) or raw_why or ev.get("event_summary") or ev_title
                 high_priority_rows.append({
                     "event_id": ev.get("event_id") or ev.get("id"),
                     "company_name": ev.get("company_name") or ev.get("company"),
-                    "tier": ev.get("tier") or "Must Know",
-                    "confidence": ev.get("confidence") or "High",
-                    "why_it_matters": ev.get("event_summary") or ev.get("title"),
-                    "decision_score": 85,
-                    "title": ev.get("title"),
+                    "tier": ev.get("tier") or ("Must-Know" if corr_val >= 3 else "High"),
+                    "confidence": ev.get("confidence") or ev.get("fact_confidence") or "High",
+                    "why_it_matters": chosen_why,
+                    "decision_score": 85 if corr_val >= 3 else 75,
+                    "title": ev_title,
                     "event_summary": ev.get("event_summary"),
                     "corroboration_count": corr_val,
-                    "published_at": ev.get("published_at"),
-                    "published_timestamp": ev.get("published_timestamp"),
-                })
-        if not high_priority_rows:
-            for ev in events_rows[:4]:
-                high_priority_rows.append({
-                    "event_id": ev.get("event_id") or ev.get("id"),
-                    "company_name": ev.get("company_name") or ev.get("company"),
-                    "tier": "Must Know",
-                    "confidence": "High",
-                    "why_it_matters": ev.get("event_summary") or ev.get("title"),
-                    "decision_score": 85,
-                    "title": ev.get("title"),
-                    "event_summary": ev.get("event_summary"),
-                    "corroboration_count": ev.get("corroboration_count") or 2,
+                    "contributing_sources": ev.get("contributing_sources") or [],
+                    "url": ev.get("url") or "",
+                    "raw_excerpt": ev.get("raw_excerpt") or "",
                     "published_at": ev.get("published_at"),
                     "published_timestamp": ev.get("published_timestamp"),
                 })
 
+    high_priority_rows.sort(key=_event_rank_key, reverse=True)
     high_priority_count = len(high_priority_rows)
 
-    # -----------------------------------------------------------------------
-    # -----------------------------------------------------------------------
-    # 4. what_deserves_attention (1 Distinct Top Event Per Rival Competitor)
-    # -----------------------------------------------------------------------
-    attention_items: List[Dict[str, Any]] = []
-    seen_competitors = set()
-    seen_event_ids = set()
+    prev_high_priority_count = sum(
+        1 for ev in prev_events_rows
+        if str(ev.get("tier") or "").strip().lower() in ("critical", "must_know", "must-know", "must know", "high")
+        or int(ev.get("corroboration_count") or 1) >= 2
+    )
 
-    # Pass 1: Select 1 top event per distinct rival competitor from high_priority_rows
-    for row in high_priority_rows:
-        cname = (row.get("company_name") or "").strip()
-        if not cname or cname.lower() == norm_target:
-            continue
-        comp_key = cname.lower()
-        if comp_key in seen_competitors:
-            continue
-        eid = row.get("event_id") or ""
-        if eid in seen_event_ids:
-            continue
-        seen_event_ids.add(eid)
-        seen_competitors.add(comp_key)
-        corr = row.get("corroboration_count") or 1
+    # -----------------------------------------------------------------------
+    # 4. what_deserves_attention (Top ranked events with impact & evidence)
+    # -----------------------------------------------------------------------
+    def _build_attention_item(row: Dict[str, Any], comp_override: Optional[str] = None) -> Dict[str, Any]:
+        cname = comp_override or (row.get("company_name") or row.get("company") or "").strip()
+        eid = row.get("event_id") or row.get("id") or _slug(cname)
+        corr = int(row.get("corroboration_count") or 1)
         tier = row.get("tier", "")
-        pub_date = row.get("published_at") or row.get("published_timestamp") or ""
-        try:
-            dt_pub = datetime.fromisoformat(str(pub_date).replace("Z", "+00:00"))
-            date_str = dt_pub.strftime("%b %d, %Y")
-        except Exception:
-            date_str = now.strftime("%b %d, %Y")
+        raw_pub = row.get("published_at") or row.get("published_timestamp") or row.get("latest_detected_at") or ""
+        dt_pub = _parse_iso_dt(raw_pub)
+        date_str = dt_pub.strftime("%b %d, %Y") if dt_pub else now.strftime("%b %d, %Y")
         il = _impact_level(corr, tier)
         dept = _dept_from_tier(tier, cname)
-        attention_items.append({
-            "id": str(eid) if eid else _slug(cname),
+        title_str = (row.get("title") or f"{cname} strategic development").strip()
+        brief_why = why_map.get(title_str.lower())
+        raw_why = row.get("why_it_matters")
+        best_desc = (
+            brief_why
+            or (raw_why if not _is_generic_why(raw_why, title_str) else None)
+            or (row.get("event_summary") if not _is_generic_why(row.get("event_summary"), title_str) else None)
+            or raw_why
+            or row.get("event_summary")
+            or title_str
+        )
+        srcs = row.get("contributing_sources") or []
+        if isinstance(srcs, str):
+            try:
+                srcs = json.loads(srcs)
+            except Exception:
+                srcs = [srcs]
+        srcs_clean = [str(s) for s in srcs if s]
+        return {
+            "id": str(eid),
             "competitor": cname,
             "logo": _slug(cname),
-            "title": (row.get("title") or f"{cname} strategic development")[:120],
-            "description": (row.get("why_it_matters") or row.get("event_summary") or f"{cname} announced a significant market development.")[:200],
+            "title": title_str[:120],
+            "description": str(best_desc)[:220],
+            "why_it_matters": str(best_desc),
             "impact": f"{il} Impact",
             "impact_level": il,
             "department": dept,
             "department_icon": _DEPT_ICONS.get(dept, "box"),
             "date": date_str,
-        })
-        if len(attention_items) >= 4:
-            break
+            "published_at": dt_pub.isoformat() if dt_pub else str(raw_pub),
+            "sources_count": max(1, corr, len(srcs_clean)),
+            "contributing_sources": srcs_clean,
+            "confidence": str(row.get("confidence") or row.get("fact_confidence") or "Medium"),
+            "url": str(row.get("url") or ""),
+            "raw_excerpt": str(row.get("raw_excerpt") or row.get("event_summary") or ""),
+        }
 
-    # Pass 2: For any tracked competitor without an item yet, find their best event in events_rows
-    for comp in competitors:
-        comp_key = comp.lower().strip()
-        if comp_key == norm_target or comp_key in seen_competitors:
+    attention_items: List[Dict[str, Any]] = []
+    seen_competitors: set[str] = set()
+    seen_event_ids: set[str] = set()
+    seen_title_keys: set[str] = set()
+
+    def _title_key(cname_val: str, title_val: Any) -> str:
+        norm_t = re.sub(r"\s+", " ", str(title_val or "").strip().lower())
+        return f"{cname_val.lower()}::{norm_t}"
+
+    # Pass 1: 1 top event per distinct rival from high_priority_rows
+    for row in high_priority_rows:
+        cname = (row.get("company_name") or "").strip()
+        if not cname or (cname.lower() == norm_target and not selected_competitor):
             continue
-        for ev in events_rows:
-            cname = (ev.get("company_name") or ev.get("company") or "").strip()
-            if cname.lower() == comp_key:
-                eid = ev.get("event_id") or ""
-                if eid in seen_event_ids:
-                    continue
-                seen_event_ids.add(eid)
-                seen_competitors.add(comp_key)
-                corr = ev.get("corroboration_count") or 1
-                pub_date = ev.get("published_at") or ev.get("published_timestamp") or ""
-                try:
-                    dt_pub = datetime.fromisoformat(str(pub_date).replace("Z", "+00:00"))
-                    date_str = dt_pub.strftime("%b %d, %Y")
-                except Exception:
-                    date_str = now.strftime("%b %d, %Y")
-                il = _impact_level(corr, None)
-                dept = "Product"
-                attention_items.append({
-                    "id": str(eid) if eid else _slug(cname),
-                    "competitor": comp,
-                    "logo": _slug(comp),
-                    "title": (ev.get("title") or f"{comp} strategic development")[:120],
-                    "description": (ev.get("event_summary") or f"{comp} announced a significant market development.")[:200],
-                    "impact": f"{il} Impact",
-                    "impact_level": il,
-                    "department": dept,
-                    "department_icon": _DEPT_ICONS.get(dept, "box"),
-                    "date": date_str,
-                })
-                break
+        comp_key = cname.lower()
+        if comp_key in seen_competitors:
+            continue
+        eid = str(row.get("event_id") or row.get("id") or "")
+        tkey = _title_key(cname, row.get("title"))
+        if (eid and eid in seen_event_ids) or tkey in seen_title_keys:
+            continue
+        if eid:
+            seen_event_ids.add(eid)
+        seen_title_keys.add(tkey)
+        seen_competitors.add(comp_key)
+        attention_items.append(_build_attention_item(row))
         if len(attention_items) >= 4:
             break
 
-    # Pass 3: Fill any remaining slots with plain events from distinct competitors
+    # Pass 2: 1 top event for each remaining tracked competitor
     if len(attention_items) < 4:
-        for ev in events_rows:
-            cname = (ev.get("company_name") or ev.get("company") or "").strip()
-            if not cname or cname.lower() == norm_target:
-                continue
-            comp_key = cname.lower()
-            if comp_key in seen_competitors:
-                continue
-            eid = ev.get("event_id") or ""
-            if eid in seen_event_ids:
-                continue
-            seen_event_ids.add(eid)
-            seen_competitors.add(comp_key)
-            corr = ev.get("corroboration_count") or 1
-            pub_date = ev.get("published_at") or ev.get("published_timestamp") or ""
-            try:
-                dt_pub = datetime.fromisoformat(str(pub_date).replace("Z", "+00:00"))
-                date_str = dt_pub.strftime("%b %d, %Y")
-            except Exception:
-                date_str = now.strftime("%b %d, %Y")
-            il = _impact_level(corr, None)
-            dept = "Product"
-            attention_items.append({
-                "id": str(eid) if eid else _slug(cname),
-                "competitor": cname,
-                "logo": _slug(cname),
-                "title": (ev.get("title") or f"{cname} strategic development")[:120],
-                "description": (ev.get("event_summary") or f"{cname} announced a significant market development.")[:200],
-                "impact": f"{il} Impact",
-                "impact_level": il,
-                "department": dept,
-                "department_icon": _DEPT_ICONS.get(dept, "box"),
-                "date": date_str,
-            })
-            if len(attention_items) >= 4:
-                break
-
-    # Pass 4: Fallback for any tracked competitor with zero events, add continuous surveillance item
-    if len(attention_items) < 4:
-        for comp in competitors[:4]:
+        for comp in query_rivals:
             comp_key = comp.lower().strip()
             if comp_key == norm_target or comp_key in seen_competitors:
                 continue
-            seen_competitors.add(comp_key)
-            dept = "Strategy"
-            attention_items.append({
-                "id": f"dev-{_slug(comp)}",
-                "competitor": comp,
-                "logo": _slug(comp),
-                "title": f"{comp} competitive surveillance active across {target_company}'s sector",
-                "description": f"PrismIQ is continuously monitoring {comp}'s product launches, pricing shifts, and market signals relative to {target_company}.",
-                "impact": "Medium Impact",
-                "impact_level": "Medium",
-                "department": dept,
-                "department_icon": "strategy",
-                "date": now.strftime("%b %d, %Y"),
-            })
+            for ev in events_rows:
+                cname = (ev.get("company_name") or ev.get("company") or "").strip()
+                if cname.lower() == comp_key:
+                    eid = str(ev.get("event_id") or ev.get("id") or "")
+                    tkey = _title_key(comp, ev.get("title"))
+                    if (eid and eid in seen_event_ids) or tkey in seen_title_keys:
+                        continue
+                    if eid:
+                        seen_event_ids.add(eid)
+                    seen_title_keys.add(tkey)
+                    seen_competitors.add(comp_key)
+                    attention_items.append(_build_attention_item(ev, comp_override=comp))
+                    break
+            if len(attention_items) >= 4:
+                break
+
+    # Pass 3: Fill remaining slots up to 4 from highest-ranked distinct rival events
+    if len(attention_items) < 4:
+        for ev in high_priority_rows + events_rows:
+            cname = (ev.get("company_name") or ev.get("company") or "").strip()
+            if not cname or (cname.lower() == norm_target and not selected_competitor):
+                continue
+            eid = str(ev.get("event_id") or ev.get("id") or "")
+            tkey = _title_key(cname, ev.get("title"))
+            if (eid and eid in seen_event_ids) or tkey in seen_title_keys:
+                continue
+            if eid:
+                seen_event_ids.add(eid)
+            seen_title_keys.add(tkey)
+            attention_items.append(_build_attention_item(ev))
             if len(attention_items) >= 4:
                 break
 
@@ -691,32 +1248,26 @@ def get_overview_intelligence(
     # -----------------------------------------------------------------------
     chart_competitors = [target_company]
     seen_comps = {norm_target}
-
-    for c in competitors:
+    for c in all_rivals:
         if c.lower() not in seen_comps:
             chart_competitors.append(c)
             seen_comps.add(c.lower())
         if len(chart_competitors) >= 5:
             break
 
-    # Build month buckets for each competitor across time_range
-    month_buckets: Dict[str, Dict[str, int]] = {}
-    for label in months_labels:
-        month_buckets[label] = {c: 0 for c in chart_competitors}
-
+    month_buckets: Dict[str, Dict[str, int]] = {
+        label: {c: 0 for c in chart_competitors} for label in months_labels
+    }
     for ev in events_rows:
         cname = (ev.get("company_name") or ev.get("company") or "").strip()
         matched = next((c for c in chart_competitors if c.lower() == cname.lower()), None)
         if not matched:
             continue
-        pub_date = ev.get("published_at") or ev.get("published_timestamp") or ""
-        try:
-            dt_pub = datetime.fromisoformat(str(pub_date).replace("Z", "+00:00"))
+        dt_pub = _parse_iso_dt(ev.get("published_at") or ev.get("published_timestamp"))
+        if dt_pub:
             label = dt_pub.strftime("%b")
             if label in month_buckets:
                 month_buckets[label][matched] = month_buckets[label].get(matched, 0) + 1
-        except Exception:
-            pass
 
     chart_data: List[Dict[str, Any]] = []
     for label in months_labels:
@@ -730,60 +1281,100 @@ def get_overview_intelligence(
     }
 
     # -----------------------------------------------------------------------
-    # 6. emerging_strategic_patterns from trends table, else cluster events
+    # 6. emerging_strategic_patterns (DB trends -> trends_service -> event clustering)
     # -----------------------------------------------------------------------
     patterns: List[Dict[str, Any]] = []
     if tid:
         try:
             with storage.get_readonly_cursor() as cur:
-                for table in ("trend_clusters", "trends"):
-                    try:
-                        cur.execute(
-                            f"""
-                            SELECT id, title, description, companies, tag, tag_color,
-                                   related_events_count, visual_type
-                            FROM {table}
-                            WHERE tenant_id = %s
-                            ORDER BY related_events_count DESC NULLS LAST
-                            LIMIT 5
-                            """,
-                            (tid,),
-                        )
-                        rows = cur.fetchall()
-                        desc = getattr(cur, "description", None)
-                        if desc and rows:
-                            cols = [d[0] for d in desc]
-                            for r in rows:
-                                rdict = dict(zip(cols, r))
-                                companies_list = rdict.get("companies") or []
-                                if isinstance(companies_list, str):
-                                    companies_list = [x.strip() for x in companies_list.split(",")]
-                                patterns.append({
-                                    "id": str(rdict.get("id", "")),
-                                    "tag": rdict.get("tag") or "Market Trend",
-                                    "tag_color": rdict.get("tag_color") or "purple",
-                                    "title": rdict.get("title") or "Emerging Market Trend",
-                                    "companies": companies_list,
-                                    "companies_text": ", ".join(companies_list),
-                                    "related_events_count": rdict.get("related_events_count") or 0,
-                                    "competitors_count": len(companies_list),
-                                    "description": rdict.get("description") or "",
-                                    "visual_type": rdict.get("visual_type") or "trend_blocks",
-                                })
-                            break
-                    except Exception:
-                        continue
+                if not isinstance(cur, storage.MockCursor):
+                    for table in ("trend_clusters", "trends"):
+                        try:
+                            cur.execute(
+                                f"""
+                                SELECT id, title, description, companies, tag, tag_color,
+                                       related_events_count, visual_type
+                                FROM {table}
+                                WHERE tenant_id = %s
+                                ORDER BY related_events_count DESC NULLS LAST
+                                LIMIT 5
+                                """,
+                                (tid,),
+                            )
+                            rows = cur.fetchall()
+                            desc = getattr(cur, "description", None)
+                            if desc and rows:
+                                cols = [d[0] for d in desc]
+                                for r in rows:
+                                    rdict = dict(zip(cols, r))
+                                    companies_list = rdict.get("companies") or []
+                                    if isinstance(companies_list, str):
+                                        companies_list = [x.strip() for x in companies_list.split(",") if x.strip()]
+                                    if selected_competitor and not any(c.lower() == selected_competitor.lower() for c in companies_list):
+                                        continue
+                                    patterns.append({
+                                        "id": str(rdict.get("id", "")),
+                                        "tag": rdict.get("tag") or "Market Trend",
+                                        "tag_color": rdict.get("tag_color") or "purple",
+                                        "title": rdict.get("title") or "Emerging Market Trend",
+                                        "companies": companies_list,
+                                        "companies_text": ", ".join(companies_list),
+                                        "related_events_count": rdict.get("related_events_count") or 0,
+                                        "competitors_count": len(companies_list),
+                                        "description": rdict.get("description") or "",
+                                        "visual_type": rdict.get("visual_type") or "trend_blocks",
+                                    })
+                                break
+                        except Exception:
+                            continue
         except Exception as e:
             logger.debug(f"get_overview_intelligence: trends query skipped: {e}")
 
-    # Fallback to dynamic strategic patterns derived from rival events
-    if not patterns and events_rows:
-        patterns = _derive_strategic_patterns(target_company, norm_target, chart_competitors, events_rows)
+    if not patterns and tid:
+        try:
+            from .trends import service as trends_service
+            t_res = trends_service.get_tenant_trends(
+                tenant_id=tid,
+                limit=6,
+                company=selected_competitor,
+                target_company=target_company,
+            )
+            for idx, tr in enumerate(t_res.get("trends") or []):
+                mom = tr.get("momentum") or {}
+                comps = tr.get("companies_involved") or []
+                patterns.append({
+                    "id": str(tr.get("cluster_id") or f"tr_{idx}"),
+                    "cluster_id": tr.get("cluster_id"),
+                    "tag": tr.get("primary_category") or "Market Trend",
+                    "tag_color": "purple" if idx % 2 == 0 else "blue",
+                    "title": tr.get("representative_title") or tr.get("trend_name") or "Emerging Market Trend",
+                    "companies": comps,
+                    "companies_text": ", ".join(comps),
+                    "related_events_count": int(tr.get("raw_event_count") or tr.get("distinct_story_count") or 1),
+                    "competitors_count": len(comps),
+                    "description": f"Active across {', '.join(comps[:4])}" if comps else "",
+                    "visual_type": "trend_blocks",
+                    "momentum_label": mom.get("label"),
+                    "velocity_vector": mom.get("vector"),
+                })
+        except Exception as e:
+            logger.debug(f"get_overview_intelligence: trends_service fallback skipped: {e}")
+
+    if len(patterns) < 3 and events_rows:
+        derived = _derive_strategic_patterns(target_company, norm_target, chart_competitors, events_rows)
+        seen_pat_titles = {str(p.get("title") or "").strip().lower() for p in patterns}
+        for dp in derived:
+            dp_title = str(dp.get("title") or "").strip().lower()
+            if dp_title not in seen_pat_titles:
+                patterns.append(dp)
+                seen_pat_titles.add(dp_title)
+            if len(patterns) >= 4:
+                break
 
     # -----------------------------------------------------------------------
-    # 7. next_best_actions from DB, then batch2_storage, else derived from rival events
+    # 7. next_best_actions (DB -> batch2_storage -> rival event derivation)
     # -----------------------------------------------------------------------
-    actions: List[Dict[str, Any]] = []
+    all_open_actions: List[Dict[str, Any]] = []
     if tid:
         try:
             with storage.get_readonly_cursor() as cur:
@@ -793,11 +1384,16 @@ def get_overview_intelligence(
                         SELECT id, title, department, priority, priority_level, due_date, status, status_color, icon
                         FROM next_best_actions
                         WHERE tenant_id = %s
-                          AND (status IS NULL OR status != 'Completed')
+                          AND (status IS NULL OR LOWER(status) NOT IN ('completed', 'dismissed', 'irrelevant'))
                         ORDER BY
-                          CASE priority_level WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END,
+                          CASE LOWER(COALESCE(priority_level, 'medium'))
+                            WHEN 'critical' THEN 1
+                            WHEN 'high' THEN 2
+                            WHEN 'medium' THEN 3
+                            ELSE 4
+                          END,
                           due_date ASC NULLS LAST
-                        LIMIT 5
+                        LIMIT 100
                         """,
                         (tid,),
                     )
@@ -807,9 +1403,13 @@ def get_overview_intelligence(
                         cols = [d[0] for d in desc]
                         for r in rows:
                             rdict = dict(zip(cols, r))
-                            actions.append({
+                            title_val = rdict.get("title") or "Review competitive landscape"
+                            if selected_competitor and selected_competitor.lower() not in title_val.lower():
+                                continue
+                            all_open_actions.append({
                                 "id": str(rdict.get("id", "")),
-                                "title": rdict.get("title") or "Review competitive landscape",
+                                "title": title_val,
+                                "description": f"{rdict.get('department') or 'Leadership'} strategic action",
                                 "department": rdict.get("department") or "Leadership",
                                 "priority": rdict.get("priority") or "Medium Priority",
                                 "priority_level": rdict.get("priority_level") or "Medium",
@@ -821,22 +1421,39 @@ def get_overview_intelligence(
         except Exception as e:
             logger.debug(f"get_overview_intelligence: next_best_actions query skipped: {e}")
 
-    if not actions and tid:
+    if not all_open_actions and tid:
         try:
             from . import batch2_storage
-            b2_actions = batch2_storage.list_next_best_actions(tid, limit=10)
+            b2_actions = batch2_storage.list_next_best_actions(tid, limit=100)
+            prio_rank = {"Critical": 1, "High": 2, "Medium": 3, "Low": 4}
             for idx, act in enumerate(b2_actions):
                 st_raw = str(act.get("status") or "Pending").strip()
                 if st_raw.lower() in ("completed", "dismissed", "irrelevant"):
                     continue
+                rel_comp = str(act.get("related_competitor") or "").strip()
+                title_val = str(act.get("title") or act.get("recommended_action") or "Review competitive move").strip()
+                if selected_competitor:
+                    sc_lower = selected_competitor.lower()
+                    if rel_comp.lower() != sc_lower and sc_lower not in title_val.lower():
+                        continue
                 prio = str(act.get("priority") or act.get("urgency") or "Medium").strip().title()
                 if prio not in ("Critical", "High", "Medium", "Low"):
                     prio = "High"
                 dept = str(act.get("department") or act.get("team") or "Leadership").strip()
                 icon = _ACTION_ICONS.get(prio, "barchart")
-                actions.append({
+                desc_val = str(
+                    act.get("recommended_action")
+                    or act.get("description")
+                    or act.get("why_it_matters")
+                    or act.get("reason")
+                    or ""
+                ).strip()
+                all_open_actions.append({
                     "id": str(act.get("id") or f"nba_{tid[:8]}_{idx+1}"),
-                    "title": act.get("title") or act.get("recommended_action") or "Review competitive move",
+                    "title": title_val,
+                    "description": desc_val[:180],
+                    "why_it_matters": str(act.get("why_it_matters") or act.get("reason") or "").strip(),
+                    "competitor": rel_comp,
                     "department": dept,
                     "priority": f"{prio} Priority",
                     "priority_level": prio,
@@ -844,21 +1461,128 @@ def get_overview_intelligence(
                     "status": "In Progress" if st_raw.lower() in ("in_progress", "in progress") else "Planned" if st_raw.lower() in ("accepted", "planned") else st_raw.title(),
                     "status_color": "rose" if prio == "Critical" else "amber" if prio == "High" else "cyan",
                     "icon": icon,
+                    "confidence": str(act.get("confidence") or "Medium"),
+                    "created_at": act.get("created_at"),
                 })
-                if len(actions) >= 4:
-                    break
+            all_open_actions.sort(key=lambda a: prio_rank.get(a.get("priority_level", "Medium"), 3))
         except Exception as e:
             logger.debug(f"get_overview_intelligence: batch2_storage NBA fallback skipped: {e}")
 
-    if not actions and events_rows:
-        actions = _derive_next_best_actions(target_company, norm_target, events_rows, now)
+    if not all_open_actions and events_rows:
+        all_open_actions = _derive_next_best_actions(target_company, norm_target, events_rows, now)
+
+    total_pending_actions = len(all_open_actions)
+    actions = all_open_actions[:4]
+
+    new_actions_7d = 0
+    high_priority_actions_count = 0
+    week_ago = now - timedelta(days=7)
+    for act in all_open_actions:
+        if str(act.get("priority_level") or "").lower() in ("critical", "high"):
+            high_priority_actions_count += 1
+        dt_act = _parse_iso_dt(act.get("created_at"))
+        if dt_act and dt_act >= week_ago:
+            new_actions_7d += 1
 
     # -----------------------------------------------------------------------
-    # 8. Threat score and metrics
+    # 8. Intelligence Coverage, Executive Summary, Metrics & Sync Status
     # -----------------------------------------------------------------------
-    pending_actions_count = len([a for a in actions if a.get("status") != "Completed"])
+    coverage_raw = _compute_coverage_and_sources(
+        tid=tid,
+        query_companies=query_company_names,
+        query_rivals=query_rivals,
+        events_rows=events_rows,
+        progress=progress,
+        now=now,
+    )
+    themes_cache = coverage_raw.pop("_themes_cache", [])
+
+    executive_summary = _synthesize_executive_summary(
+        target_company=target_company,
+        time_range_label=time_range_label,
+        selected_competitor=selected_competitor,
+        total_events=total_events,
+        high_priority_count=high_priority_count,
+        attention_items=attention_items,
+        actions=actions,
+        brief_insights=brief_insights,
+        themes=themes_cache,
+    )
+
+    # Real KPI deltas
+    if selected_competitor:
+        comp_delta = f"of {tracked_count} tracked"
+        comp_trend = "neutral"
+    elif recent_added_count > 0:
+        comp_delta = f"+{recent_added_count} recently added"
+        comp_trend = "up"
+    elif tracked_count > 0:
+        comp_delta = f"{tracked_count} active"
+        comp_trend = "neutral"
+    else:
+        comp_delta = "No competitors configured"
+        comp_trend = "neutral"
+
+    if prev_events_count > 0:
+        ev_pct = round(((total_events - prev_events_count) / prev_events_count) * 100)
+        events_delta = f"{'+' if ev_pct >= 0 else ''}{ev_pct}% vs prior"
+        events_trend = "up" if ev_pct > 0 else "down" if ev_pct < 0 else "neutral"
+    elif total_events > 0:
+        events_delta = f"+{total_events} in {time_range_label.lower()}"
+        events_trend = "up"
+    else:
+        events_delta = "0 events"
+        events_trend = "neutral"
+
+    if prev_high_priority_count > 0:
+        hp_pct = round(((high_priority_count - prev_high_priority_count) / prev_high_priority_count) * 100)
+        hp_delta = f"{'+' if hp_pct >= 0 else ''}{hp_pct}% vs prior"
+        hp_trend = "up" if hp_pct > 0 else "down" if hp_pct < 0 else "neutral"
+    elif high_priority_count > 0:
+        hp_delta = f"{high_priority_count} must-know"
+        hp_trend = "up"
+    else:
+        hp_delta = "0 priority"
+        hp_trend = "neutral"
+
+    if new_actions_7d > 0:
+        act_delta = f"+{new_actions_7d} new"
+        act_trend = "up"
+    elif high_priority_actions_count > 0:
+        act_delta = f"{high_priority_actions_count} high priority"
+        act_trend = "up"
+    elif total_pending_actions > 0:
+        act_delta = f"{total_pending_actions} open"
+        act_trend = "neutral"
+    else:
+        act_delta = "0 pending"
+        act_trend = "neutral"
+
+    # Real Sync Status
+    last_synced_at = (
+        (progress or {}).get("completed_at")
+        or (progress or {}).get("updated_at")
+        or coverage_raw["external"].get("last_updated")
+        or brief_insights.get("brief_date")
+    )
+    is_syncing = bool((progress or {}).get("is_active"))
+    sync_state = (
+        "syncing"
+        if is_syncing
+        else "synchronized"
+        if last_synced_at
+        else "awaiting_sync"
+    )
+    sync_status = {
+        "state": sync_state,
+        "is_active": is_syncing,
+        "current_phase": (progress or {}).get("current_phase") or "idle",
+        "completed_companies": int((progress or {}).get("completed_companies") or 0),
+        "total_companies": int((progress or {}).get("total_companies") or tracked_count),
+        "last_synced_at": last_synced_at,
+    }
+
     threat_score = _threat_score_from_events(high_priority_count, total_events)
-
     key_drivers = [
         {"name": "Product Activity", "percentage": min(60, int(total_events * 2.5))},
         {"name": "Market Expansion", "percentage": min(50, int(high_priority_count * 8))},
@@ -868,43 +1592,61 @@ def get_overview_intelligence(
 
     has_data = total_events > 0 or tracked_count > 0
 
+    if selected_competitor:
+        dynamic_subtitle = f"Real-time competitive intelligence for {target_company} scoped to {selected_competitor} ({time_range_label.lower()})."
+    elif tracked_count > 0:
+        dynamic_subtitle = f"Real-time insights into {target_company}'s competitive landscape across {tracked_count} tracked competitor{'s' if tracked_count != 1 else ''}."
+    else:
+        dynamic_subtitle = f"Configure competitors or run a Sweep to collect live competitive intelligence for {target_company}."
+
     # -----------------------------------------------------------------------
     # 9. Honest empty state if zero data
     # -----------------------------------------------------------------------
     if not has_data:
         return {
             "target_company": target_company,
+            "selected_competitor": selected_competitor,
+            "all_competitors": all_rivals,
+            "time_range": time_range,
+            "time_range_label": time_range_label,
             "last_updated": now.strftime("%b %d, %Y • %I:%M %p"),
+            "sync_status": sync_status,
             "headline_badge": "Competitive Intelligence",
-            "headline_title": "Competitive Intelligence",
-            "headline_subtitle": "Real-time competitive movements, emerging threats and actionable intelligence.",
+            "headline_title": f"{target_company} · Overview",
+            "headline_subtitle": dynamic_subtitle,
             "metrics": {
                 "tracked_competitors": {
                     "value": 0,
                     "delta": "No competitors configured",
+                    "trend": "neutral",
                     "label": "Tracked Competitors",
                 },
                 "verified_events": {
                     "value": 0,
-                    "delta": "0 new events",
-                    "label": "Verified Events",
+                    "delta": "0 events",
+                    "trend": "neutral",
+                    "label": "Significant Events",
                 },
                 "high_priority_developments": {
                     "value": 0,
-                    "delta": "0 high priority",
-                    "label": "High-Priority Developments",
+                    "delta": "0 priority",
+                    "trend": "neutral",
+                    "label": "Priority Developments",
                 },
                 "pending_actions": {
                     "value": 0,
-                    "delta": "0 pending actions",
-                    "label": "Pending Actions",
+                    "delta": "0 pending",
+                    "trend": "neutral",
+                    "label": "Recommended Actions",
                 },
             },
+            "executive_summary": executive_summary,
+            "intelligence_coverage": coverage_raw,
             "threat_overview": {
                 "score": 0,
                 "max": 100,
                 "rating": "Surveillance Active",
-                "trend": "+0%",
+                "trend": "0%",
                 "trend_label": "monitoring active",
                 "key_drivers": [
                     {"name": "Product Activity", "percentage": 0},
@@ -933,38 +1675,49 @@ def get_overview_intelligence(
     # -----------------------------------------------------------------------
     return {
         "target_company": target_company,
+        "selected_competitor": selected_competitor,
+        "all_competitors": all_rivals,
+        "time_range": time_range,
+        "time_range_label": time_range_label,
         "last_updated": now.strftime("%b %d, %Y • %I:%M %p"),
+        "sync_status": sync_status,
         "headline_badge": "Competitive Intelligence",
-        "headline_title": "Competitive Intelligence",
-        "headline_subtitle": "Real-time competitive movements, emerging threats and actionable intelligence.",
+        "headline_title": f"{target_company} · Overview",
+        "headline_subtitle": dynamic_subtitle,
         "metrics": {
             "tracked_competitors": {
-                "value": tracked_count,
-                "delta": f"{tracked_count} active" if tracked_count else "No competitors configured",
+                "value": 1 if selected_competitor else tracked_count,
+                "delta": comp_delta,
+                "trend": comp_trend,
                 "label": "Tracked Competitors",
             },
             "verified_events": {
                 "value": total_events,
-                "delta": f"+{total_events} in {time_range_label.lower()}",
-                "label": "Verified Events",
+                "delta": events_delta,
+                "trend": events_trend,
+                "label": "Significant Events",
             },
             "high_priority_developments": {
                 "value": high_priority_count,
-                "delta": f"+{high_priority_count} must-know",
-                "label": "High-Priority Developments",
+                "delta": hp_delta,
+                "trend": hp_trend,
+                "label": "Priority Developments",
             },
             "pending_actions": {
-                "value": pending_actions_count,
-                "delta": f"{pending_actions_count} pending",
-                "label": "Pending Actions",
+                "value": total_pending_actions,
+                "delta": act_delta,
+                "trend": act_trend,
+                "label": "Recommended Actions",
             },
         },
+        "executive_summary": executive_summary,
+        "intelligence_coverage": coverage_raw,
         "threat_overview": {
             "score": threat_score,
             "max": 100,
             "rating": _threat_rating(threat_score),
-            "trend": f"+{min(15, high_priority_count * 2)}%",
-            "trend_label": "vs last period",
+            "trend": hp_delta,
+            "trend_label": "vs prior period",
             "key_drivers": key_drivers,
         },
         "what_deserves_attention": attention_items,

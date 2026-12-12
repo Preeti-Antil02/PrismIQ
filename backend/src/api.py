@@ -2130,7 +2130,29 @@ class PipelineTriggerRequest(BaseModel):
     sources: Optional[List[str]] = None
 
 
+def _collect_public_reviews_after_sweep(tenant_id: str) -> None:
+    """Best-effort public review collection (Reddit + web) after a pipeline sweep."""
+    try:
+        from src import batch2_storage, review_collector_service
+
+        job = batch2_storage.create_ingestion_job(
+            tenant_id=tenant_id,
+            job_type="review_collect",
+            total_rows=0,
+            metadata={"sources": ["reddit", "tavily"], "trigger": "pipeline_sweep"},
+        )
+        review_collector_service.run_review_collection_job(
+            tenant_id=tenant_id,
+            competitors=None,
+            sources=["reddit", "tavily"],
+            job_id=job["id"],
+        )
+    except Exception as rev_err:
+        logger.warning(f"Post-sweep review collection skipped for tenant {tenant_id}: {rev_err}")
+
+
 def _background_pipeline_worker(tenant_id: str, is_first_run: bool = False, sources: Optional[List[str]] = None):
+    sweep_completed = False
     try:
         with pipeline_concurrency_lock():
             # The pipeline brings in optional LangGraph dependencies with native
@@ -2144,10 +2166,14 @@ def _background_pipeline_worker(tenant_id: str, is_first_run: bool = False, sour
                 is_first_run=is_first_run,
                 sources=sources,
             )
+            sweep_completed = True
     except ConcurrencyLockError:
         logger.warning(f"Pipeline run skipped for tenant {tenant_id}: Another run is already holding the distributed lock.")
     except Exception as e:
         logger.error(f"Background progressive pipeline error for tenant {tenant_id}: {e}", exc_info=True)
+
+    if sweep_completed:
+        _collect_public_reviews_after_sweep(tenant_id)
 
 
 _PIPELINE_STATUS_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
@@ -3414,14 +3440,20 @@ from .overview_service import (
 def api_get_overview(
     company: str = Query("Flipkart", description="Target company to analyze"),
     target_company: Optional[str] = Query(None, description="Optional target_company alias"),
-    range: str = Query("6m", description="Time range (e.g. 6m, 30d, 90d)"),
+    range: str = Query("6m", description="Time range (e.g. 6m, 30d, 90d, 1y, all)"),
+    competitor: Optional[str] = Query(None, description="Optional selected competitor filter"),
     tenant_id: Optional[str] = Query(None, description="Tenant ID"),
     x_tenant_id: Optional[str] = Header(None, alias="x-tenant-id"),
 ):
     effective_tid = (tenant_id or x_tenant_id or "").strip() or None
     effective_company = (target_company or company or "Flipkart").strip()
     try:
-        return get_overview_intelligence(target_company=effective_company, time_range=range, tenant_id=effective_tid)
+        return get_overview_intelligence(
+            target_company=effective_company,
+            time_range=range,
+            tenant_id=effective_tid,
+            competitor=competitor,
+        )
     except Exception as e:
         logger.error(f"Error fetching overview intelligence: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))

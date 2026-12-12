@@ -1,547 +1,259 @@
 "use client";
-import { sanitizeSourceUrl } from "@/lib/urlUtils";
 
 import * as React from "react";
-import {
-  TrendingUp,
-  BarChart3,
-  RefreshCw,
-  Clock,
-  Sparkles,
-  GitBranch,
-  Newspaper,
-  Briefcase,
-  ExternalLink,
-  Workflow,
-  Calendar,
-  Layers,
-  ArrowRight,
-  Target,
-  CheckCircle2,
-  AlertTriangle,
-  Lightbulb,
-  ShieldCheck,
-  ChevronRight,
-  Filter,
-  AlertCircle,
-  Building2,
-  Activity,
-  Flame,
-  Search,
-  PieChart,
-  Radio,
-} from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
+import { AlertCircle, Calendar, Share2, Sparkles, Users } from "lucide-react";
 import { useWorkspace, useAppEvidence } from "./AppShell";
 import { IntelligenceLoadingOrb } from "./IntelligenceLoadingOrb";
 import { FloatingPipelineIndicator } from "./FloatingPipelineIndicator";
+import { EChart, type EChartClickParams } from "@/components/ui/EChart";
+import { PrismEmptyState } from "./PrismPrimitives";
 import {
-  PrismDonutChart,
-  PrismHorizontalBarChart,
-  PrismLineChart,
-} from "@/components/ui/VisualCharts";
+  MomentumLeadersCard,
+  CompanyThemeHeatmapCard,
+  ActiveStorylinesList,
+  SignificantMarketEventsCard,
+} from "./TrendsReferenceSections";
 import {
-  PrismCard,
-  PrismButton,
-  PrismEmptyState,
-  PrismLoadingSkeleton,
-  PrismSectionHeader,
-  PrismCompanyBadge,
-} from "./PrismPrimitives";
+  buildEmergingStreamOption,
+  buildReferenceBubbleOption,
+} from "@/lib/echarts-trends";
 import {
-  fetchTrends,
-  fetchTrendDetail,
+  type DateRangeKey,
+  type StreamEventCallout,
+  buildCompanyThemeMatrix,
+  buildEmergingTrendsSeries,
+  buildMomentumLeaders,
+  buildSignificantMarketEvents,
+  dedupeCompanyNames,
+  extractWorkspaceThemes,
+  filterEventsByWindow,
+  filterTrendsByCompany,
+} from "@/lib/trends-analytics";
+import {
+  fetchEvents,
   fetchTrackedCompanies,
-  fetchCompetitiveSequences,
-  type TrendRecord,
-  type TrendDetailRecord,
-  type TimelineNode,
+  fetchTrends,
   type ConsolidatedEventRecord,
-  type SignalRecord,
   type TrackedCompany,
-  type CompetitiveSequenceRecord,
-  type SequenceStep,
+  type TrendRecord,
 } from "@/lib/api";
 
-const DIMENSION_STYLES: Record<string, { bg: string; text: string; border: string; label: string }> = {
-  hiring: {
-    bg: "bg-blue-50/70",
-    text: "text-blue-700",
-    border: "border-blue-200",
-    label: "Hiring Signal",
-  },
-  compliance: {
-    bg: "bg-emerald-50/70",
-    text: "text-emerald-700",
-    border: "border-emerald-200",
-    label: "Compliance & Security",
-  },
-  pricing: {
-    bg: "bg-amber-50/70",
-    text: "text-amber-700",
-    border: "border-amber-200",
-    label: "Pricing Structure",
-  },
-  proof: {
-    bg: "bg-purple-50/70",
-    text: "text-purple-700",
-    border: "border-purple-200",
-    label: "Case Study / Proof",
-  },
-  go_to_market: {
-    bg: "bg-indigo-50/70",
-    text: "text-indigo-700",
-    border: "border-indigo-200",
-    label: "GTM / Field Sales",
-  },
-  partnerships: {
-    bg: "bg-cyan-50/70",
-    text: "text-cyan-700",
-    border: "border-cyan-200",
-    label: "Strategic Alliance",
-  },
-  product: {
-    bg: "bg-violet-50/70",
-    text: "text-violet-700",
-    border: "border-violet-200",
-    label: "Product Infrastructure",
-  },
-  infrastructure: {
-    bg: "bg-teal-50/70",
-    text: "text-teal-700",
-    border: "border-teal-200",
-    label: "Core Infrastructure",
-  },
-  margin_disruption: {
-    bg: "bg-rose-50/70",
-    text: "text-rose-700",
-    border: "border-rose-200",
-    label: "Disruption Vector",
-  },
-};
+const MOMENTUM_LEGEND = [
+  { key: "surging", label: "Surging", dot: "bg-emerald-400" },
+  { key: "building", label: "Building", dot: "bg-[#6366f1]" },
+  { key: "fading", label: "Fading", dot: "bg-amber-400" },
+  { key: "transient", label: "Transient", dot: "bg-slate-400" },
+];
 
-// ============================================================================
-// Mini Momentum Velocity Sparkline Component
-// ============================================================================
-function MomentumSparkline({
-  vector,
-  label,
-}: {
-  vector: [number, number, number];
-  label: string;
-}) {
-  const maxVal = Math.max(...vector, 1);
-  const colorCls =
-    label === "surging"
-      ? "bg-emerald-500"
-      : label === "building"
-      ? "bg-blue-500"
-      : label === "fading"
-      ? "bg-amber-500"
-      : label === "transient"
-      ? "bg-purple-500"
-      : "bg-zinc-400";
-
-  return (
-    <div
-      className="flex items-end gap-1 h-5 px-1.5 py-0.5 rounded bg-zinc-100/80 border border-zinc-200/60"
-      title={`3-Week Velocity Vector: W-2: ${vector[0]}, W-1: ${vector[1]}, Current: ${vector[2]}`}
-    >
-      {vector.map((val, idx) => {
-        const heightPct = Math.max(18, Math.round((val / maxVal) * 100));
-        return (
-          <div key={idx} className="flex flex-col items-center">
-            <div
-              style={{ height: `${(heightPct * 13) / 100}px` }}
-              className={`w-1.5 rounded-xs transition-all ${colorCls} ${
-                idx === 2 ? "opacity-100 ring-1 ring-white" : "opacity-60"
-              }`}
-            />
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-// ============================================================================
-// Signal Breakdown Proportion Bar Component
-// ============================================================================
-function SignalMixBar({ breakdown }: { breakdown?: Record<string, number> }) {
-  if (!breakdown || Object.keys(breakdown).length === 0) return null;
-  const total = Object.values(breakdown).reduce((a, b) => a + b, 0);
-  if (total === 0) return null;
-
-  return (
-    <div className="space-y-1">
-      <div className="flex h-1.5 w-full rounded-full overflow-hidden bg-zinc-100">
-        {(breakdown.news || 0) > 0 && (
-          <div
-            style={{ width: `${((breakdown.news || 0) / total) * 100}%` }}
-            className="bg-sky-500"
-            title={`News: ${breakdown.news}`}
-          />
-        )}
-        {(breakdown.research || 0) > 0 && (
-          <div
-            style={{ width: `${((breakdown.research || 0) / total) * 100}%` }}
-            className="bg-purple-500"
-            title={`Research: ${breakdown.research}`}
-          />
-        )}
-        {(breakdown.github || 0) > 0 && (
-          <div
-            style={{ width: `${((breakdown.github || 0) / total) * 100}%` }}
-            className="bg-emerald-500"
-            title={`GitHub: ${breakdown.github}`}
-          />
-        )}
-        {(breakdown.hiring || 0) > 0 && (
-          <div
-            style={{ width: `${((breakdown.hiring || 0) / total) * 100}%` }}
-            className="bg-amber-500"
-            title={`Hiring: ${breakdown.hiring}`}
-          />
-        )}
-        {(breakdown.pricing || 0) > 0 && (
-          <div
-            style={{ width: `${((breakdown.pricing || 0) / total) * 100}%` }}
-            className="bg-rose-500"
-            title={`Pricing: ${breakdown.pricing}`}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ============================================================================
-// Main TrendsPage Component
-// ============================================================================
 export function TrendsPage() {
-  const { targetCompany, tenantId, pipeline, pipelineSyncVersion, pipelineJustCompleted } = useWorkspace();
+  const { targetCompany, tenantId } = useWorkspace();
+  return <TrendsPageContent key={`${tenantId || "default"}:${targetCompany || "default"}`} />;
+}
+
+function TrendsPageContent() {
+  const { targetCompany, tenantId, pipeline, pipelineSyncVersion, pipelineJustCompleted } =
+    useWorkspace();
   const { openEvidence } = useAppEvidence();
+  const prefersReduced = useReducedMotion();
 
   const [loading, setLoading] = React.useState(true);
-  const [loadingDetail, setLoadingDetail] = React.useState(false);
-  const [trends, setTrends] = React.useState<TrendRecord[]>([]);
-  const [selectedTrendId, setSelectedTrendId] = React.useState<string | null>(null);
-  const [trendDetail, setTrendDetail] = React.useState<TrendDetailRecord | null>(null);
-  const [companies, setCompanies] = React.useState<TrackedCompany[]>([]);
-  const [sequences, setSequences] = React.useState<CompetitiveSequenceRecord[]>([]);
-  const [selectedSequenceCompany, setSelectedSequenceCompany] = React.useState<string>("ALL");
-  const [activeStepIndices, setActiveStepIndices] = React.useState<Record<string, number>>({});
   const [error, setError] = React.useState<string | null>(null);
+  const [partialWarning, setPartialWarning] = React.useState<string | null>(null);
+  const [trends, setTrends] = React.useState<TrendRecord[]>([]);
+  const [events, setEvents] = React.useState<ConsolidatedEventRecord[]>([]);
+  const [companies, setCompanies] = React.useState<TrackedCompany[]>([]);
 
-  // Filters
-  const [selectedCompanyFilter, setSelectedCompanyFilter] = React.useState<string>("all");
-  const [selectedMomentumFilter, setSelectedMomentumFilter] = React.useState<string>("all");
-  const [selectedTypeFilter, setSelectedTypeFilter] = React.useState<string>("all");
-  const [timelineSignalFilter, setTimelineSignalFilter] = React.useState<string>("all");
-
-  // Reset filters when switching workspaces
-  React.useEffect(() => {
-    setSelectedCompanyFilter("all");
-    setSelectedMomentumFilter("all");
-    setSelectedTypeFilter("all");
-    setTimelineSignalFilter("all");
-    setSelectedSequenceCompany("ALL");
-    setSelectedTrendId(null);
-    setTrendDetail(null);
-  }, [tenantId, targetCompany]);
+  // Global Interactive Filters (matching reference header controls)
+  const [dateRange, setDateRange] = React.useState<DateRangeKey>("6m");
+  const [companyFilter, setCompanyFilter] = React.useState<string>("all");
+  const [momentumFilter, setMomentumFilter] = React.useState<string>("all");
+  const [activeThemeId, setActiveThemeId] = React.useState<string | null>(null);
+  const [selectedTrendId, setSelectedTrendId] = React.useState<string | null>(null);
 
   const prevSyncRef = React.useRef(pipelineSyncVersion);
-  const loadTrends = React.useCallback(async (silent: boolean | unknown = false) => {
-    const isSilent = silent === true;
-    if (!isSilent) {
-      setLoading(true);
-    }
-    setError(null);
-    try {
-      const [trendsRes, compsRes] = await Promise.all([
-        fetchTrends({ limit: 50, tenantId, target_company: targetCompany }),
-        fetchTrackedCompanies(tenantId, targetCompany),
-      ]);
-      const list = trendsRes.trends || [];
-      setTrends(list);
-      setCompanies(compsRes || []);
+  const loadData = React.useCallback(
+    async (silent: boolean | unknown = false) => {
+      const isSilent = silent === true;
+      if (!isSilent) setLoading(true);
+      setError(null);
+      setPartialWarning(null);
+      try {
+        const [trendsRes, eventsRes, compsRes] = await Promise.allSettled([
+          fetchTrends({ limit: 50, tenantId, target_company: targetCompany }),
+          fetchEvents({ limit: 500, tenantId, target_company: targetCompany }),
+          fetchTrackedCompanies(tenantId, targetCompany),
+        ]);
 
-      if (list.length > 0) {
-        setSelectedTrendId((prev) => (list.some((t) => t.cluster_id === prev) ? prev : list[0].cluster_id));
-      } else {
-        setSelectedTrendId(null);
+        const trendList =
+          trendsRes.status === "fulfilled" ? trendsRes.value.trends || [] : [];
+        const eventList =
+          eventsRes.status === "fulfilled" ? eventsRes.value.events || [] : [];
+        const compList = compsRes.status === "fulfilled" ? compsRes.value || [] : [];
+
+        if (trendsRes.status === "rejected" && eventsRes.status === "rejected") {
+          throw new Error("Failed to load market trends and events.");
+        }
+        if (trendsRes.status === "rejected") {
+          setPartialWarning("Some trend clusters could not be loaded — displaying live market events.");
+        } else if (eventsRes.status === "rejected") {
+          setPartialWarning("Some market events could not be loaded — displaying trend clusters.");
+        }
+
+        setTrends(trendList);
+        setEvents(eventList);
+        setCompanies(compList);
+
+        if (trendList.length > 0) {
+          const requestedId =
+            typeof window !== "undefined"
+              ? new URLSearchParams(window.location.search).get("cluster_id")
+              : null;
+          setSelectedTrendId((prev) => {
+            if (requestedId && trendList.some((t) => t.cluster_id === requestedId)) {
+              return requestedId;
+            }
+            return trendList.some((t) => t.cluster_id === prev)
+              ? prev
+              : trendList[0].cluster_id;
+          });
+        } else {
+          setSelectedTrendId(null);
+        }
+      } catch (err: unknown) {
+        if (!isSilent) {
+          setError(err instanceof Error ? err.message : "Failed to load market trends");
+        }
+      } finally {
+        if (!isSilent) setLoading(false);
       }
-    } catch (err: any) {
-      if (!isSilent) {
-        setError(err.message || "Failed to load trend dynamics");
-      }
-    } finally {
-      if (!isSilent) {
-        setLoading(false);
-      }
-    }
-  }, [targetCompany, tenantId]);
+    },
+    [targetCompany, tenantId]
+  );
 
   React.useEffect(() => {
     const isSyncRefresh = prevSyncRef.current !== pipelineSyncVersion;
     prevSyncRef.current = pipelineSyncVersion;
-    loadTrends(isSyncRefresh);
-  }, [loadTrends, pipelineSyncVersion]);
+    loadData(isSyncRefresh);
+  }, [loadData, pipelineSyncVersion]);
 
-  // Load trend detail on selection
-  React.useEffect(() => {
-    if (!selectedTrendId) {
-      setTrendDetail(null);
-      return;
+  // Derived real datasets within selected date range & competitor filter
+  const scopedEvents = React.useMemo(
+    () => filterEventsByWindow(events, dateRange, companyFilter),
+    [events, dateRange, companyFilter]
+  );
+
+  const scopedTrends = React.useMemo(
+    () => filterTrendsByCompany(trends, companyFilter),
+    [trends, companyFilter]
+  );
+
+  const themes = React.useMemo(
+    () => extractWorkspaceThemes(scopedTrends, scopedEvents),
+    [scopedTrends, scopedEvents]
+  );
+
+  const emergingSeries = React.useMemo(
+    () => buildEmergingTrendsSeries(scopedEvents, themes, dateRange),
+    [scopedEvents, themes, dateRange]
+  );
+
+  const leaders = React.useMemo(
+    () => buildMomentumLeaders(scopedEvents, scopedTrends, companies, companyFilter),
+    [scopedEvents, scopedTrends, companies, companyFilter]
+  );
+
+  const heatmapMatrix = React.useMemo(
+    () => buildCompanyThemeMatrix(scopedEvents, emergingSeries.themesWithGrowth, leaders),
+    [scopedEvents, emergingSeries.themesWithGrowth, leaders]
+  );
+
+  const significantEventsData = React.useMemo(
+    () => buildSignificantMarketEvents(scopedEvents),
+    [scopedEvents]
+  );
+
+  const bubbleFilteredTrends = React.useMemo(() => {
+    if (momentumFilter === "all") return scopedTrends;
+    return scopedTrends.filter(
+      (t) => String(t.momentum.label || "").toLowerCase() === momentumFilter
+    );
+  }, [scopedTrends, momentumFilter]);
+
+  const effectiveSelectedTrendId = React.useMemo(() => {
+    if (
+      selectedTrendId &&
+      bubbleFilteredTrends.some((t) => t.cluster_id === selectedTrendId)
+    ) {
+      return selectedTrendId;
     }
-    let isCancelled = false;
-    setLoadingDetail(true);
+    return bubbleFilteredTrends[0]?.cluster_id || null;
+  }, [bubbleFilteredTrends, selectedTrendId]);
 
-    fetchTrendDetail(selectedTrendId, tenantId)
-      .then((detail) => {
-        if (!isCancelled) {
-          setTrendDetail(detail);
-        }
-      })
-      .catch((err) => {
-        console.error("Failed to load trend detail:", err);
-      })
-      .finally(() => {
-        if (!isCancelled) setLoadingDetail(false);
-      });
+  const emergingStreamOption = React.useMemo(
+    () =>
+      buildEmergingStreamOption({
+        buckets: emergingSeries.buckets,
+        themes: emergingSeries.themesWithGrowth,
+        callouts: emergingSeries.callouts,
+        activeThemeId,
+        reducedMotion: Boolean(prefersReduced),
+      }),
+    [emergingSeries, activeThemeId, prefersReduced]
+  );
 
-    return () => {
-      isCancelled = true;
-    };
-  }, [selectedTrendId, tenantId]);
+  const referenceBubbleOption = React.useMemo(
+    () =>
+      buildReferenceBubbleOption({
+        trends: scopedTrends,
+        selectedTrendId: effectiveSelectedTrendId,
+        momentumFilter,
+        reducedMotion: Boolean(prefersReduced),
+      }),
+    [scopedTrends, effectiveSelectedTrendId, momentumFilter, prefersReduced]
+  );
 
-  // Filter trends list
-  const filteredTrends = React.useMemo(() => {
-    return trends.filter((t) => {
-      if (selectedCompanyFilter !== "all") {
-        const matchesComp = t.companies_involved.some((c) =>
-          c.toLowerCase().includes(selectedCompanyFilter.toLowerCase())
-        );
-        if (!matchesComp) return false;
-      }
-      if (selectedMomentumFilter !== "all") {
-        if (t.momentum.label !== selectedMomentumFilter) return false;
-      }
-      if (selectedTypeFilter !== "all") {
-        if (t.cluster_type !== selectedTypeFilter) return false;
-      }
-      return true;
-    });
-  }, [trends, selectedCompanyFilter, selectedMomentumFilter, selectedTypeFilter]);
-
-  // KPI Metrics Computed
-  const kpis = React.useMemo(() => {
-    const totalCount = trends.length;
-    const surgingCount = trends.filter(
-      (t) => t.momentum.label === "surging" || t.momentum.label === "building"
-    ).length;
-    const crossCompanyCount = trends.filter(
-      (t) => t.cluster_type === "cross_company_trend"
-    ).length;
-    const allInvolved = new Set<string>();
-    trends.forEach((t) => t.companies_involved.forEach((c) => allInvolved.add(c)));
-    return {
-      totalCount,
-      surgingCount,
-      crossCompanyCount,
-      companiesCount: allInvolved.size,
-    };
-  }, [trends]);
-
-  // Visual Analytics for Trends (from actual live trend clusters)
-  const trendVelocityPoints = React.useMemo(() => {
-    const top4 = [...trends]
-      .sort((a, b) => b.distinct_story_count - a.distinct_story_count)
-      .slice(0, 4);
-
-    if (top4.length === 0) return [];
-
-    return [
-      {
-        label: "2 Wks Ago",
-        ...Object.fromEntries(top4.map((t) => [t.cluster_id, t.momentum.vector[0] || 0])),
-      },
-      {
-        label: "1 Wk Ago",
-        ...Object.fromEntries(top4.map((t) => [t.cluster_id, t.momentum.vector[1] || 0])),
-      },
-      {
-        label: "Current Week",
-        ...Object.fromEntries(top4.map((t) => [t.cluster_id, t.momentum.vector[2] || 0])),
-      },
-    ];
-  }, [trends]);
-
-  const trendVelocitySeries = React.useMemo(() => {
-    const colors = ["#8b5cf6", "#0ea5e9", "#10b981", "#f43f5e"];
-    return [...trends]
-      .sort((a, b) => b.distinct_story_count - a.distinct_story_count)
-      .slice(0, 4)
-      .map((t, idx) => {
-        const title = t.representative_title || t.trend_name || t.cluster_id;
-        return {
-          key: t.cluster_id,
-          name: title.length > 25 ? title.slice(0, 22) + "..." : title,
-          color: colors[idx % colors.length],
-        };
-      });
-  }, [trends]);
-
-  const momentumLifecycleDonut = React.useMemo(() => {
-    const counts = { surging: 0, building: 0, fading: 0, transient: 0, too_early: 0 };
-    trends.forEach((t) => {
-      const l = t.momentum.label;
-      if (l === "surging") counts.surging++;
-      else if (l === "building") counts.building++;
-      else if (l === "fading") counts.fading++;
-      else if (l === "transient") counts.transient++;
-      else counts.too_early++;
-    });
-
-    return [
-      { label: "Surging / Rapid", value: counts.surging, color: "#10b981" },
-      { label: "Building / Gaining", value: counts.building, color: "#3b82f6" },
-      { label: "Fading / Maturing", value: counts.fading, color: "#f59e0b" },
-      { label: "Transient / Early", value: counts.transient + counts.too_early, color: "#8b5cf6" },
-    ].filter((d) => d.value > 0);
-  }, [trends]);
-
-  const competitorStorylineBars = React.useMemo(() => {
-    const compCounts: Record<string, number> = {};
-    trends.forEach((t) => {
-      t.companies_involved.forEach((comp) => {
-        compCounts[comp] = (compCounts[comp] || 0) + 1;
-      });
-    });
-
-    return Object.entries(compCounts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([comp, cnt]) => ({
-        label: comp,
-        value: cnt,
-        badge: comp.toLowerCase() === (targetCompany || "").toLowerCase() ? "Target" : undefined,
-        secondaryText: `${cnt} storyline${cnt !== 1 ? "s" : ""}`,
-        color: comp.toLowerCase() === (targetCompany || "").toLowerCase() ? "#6e57dc" : "#0284c7",
-      }));
-  }, [trends, targetCompany]);
-
-  const trendSignalMixDonut = React.useMemo(() => {
-    const mix: Record<string, number> = { news: 0, research: 0, github: 0, hiring: 0, pricing: 0 };
-    trends.forEach((t) => {
-      if (t.signal_breakdown) {
-        Object.entries(t.signal_breakdown).forEach(([k, v]) => {
-          const lk = k.toLowerCase();
-          if (lk.includes("news")) mix.news += v;
-          else if (lk.includes("research")) mix.research += v;
-          else if (lk.includes("git")) mix.github += v;
-          else if (lk.includes("hir") || lk.includes("job")) mix.hiring += v;
-          else if (lk.includes("pric")) mix.pricing += v;
+  const handleStreamClick = React.useCallback(
+    (params: EChartClickParams) => {
+      const d = params.data as { callout?: StreamEventCallout } | undefined;
+      if (d?.callout?.event) {
+        const ev = d.callout.event;
+        openEvidence({
+          company_name: ev.company_name,
+          title: ev.title,
+          why_it_matters:
+            ev.why_it_matters ||
+            ev.event_summary ||
+            "Major market announcement plotted on Emerging Trends.",
+          raw_excerpt: ev.raw_excerpt || ev.title,
+          url: ev.url,
+          source: (ev.contributing_sources && ev.contributing_sources[0]) || "News",
+          published_at: ev.published_at || ev.latest_detected_at || "",
+          confidence: ev.confidence || "High",
+          tier: ev.tier || "Must-Know",
         });
       }
-    });
+    },
+    [openEvidence]
+  );
 
-    return [
-      { label: "News & Media", value: mix.news, color: "#0ea5e9" },
-      { label: "Research Disclosures", value: mix.research, color: "#8b5cf6" },
-      { label: "Code & Repositories", value: mix.github, color: "#10b981" },
-      { label: "Hiring Openings", value: mix.hiring, color: "#f59e0b" },
-      { label: "Pricing Adjustments", value: mix.pricing, color: "#ec4899" },
-    ].filter((d) => d.value > 0);
-  }, [trends]);
-
-  // Momentum badge helper
-  const getMomentumBadge = (momentum: { label: string; vector: [number, number, number] }) => {
-    const { label, vector } = momentum;
-    let colorCls = "bg-zinc-100 text-zinc-700 border-zinc-200";
-    if (label === "surging") colorCls = "bg-emerald-50 text-emerald-700 border-emerald-200";
-    else if (label === "building") colorCls = "bg-blue-50 text-blue-700 border-blue-200";
-    else if (label === "fading") colorCls = "bg-amber-50 text-amber-700 border-amber-200";
-    else if (label === "transient") colorCls = "bg-purple-50 text-purple-700 border-purple-200";
-
-    return (
-      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${colorCls}`}>
-        <span className="capitalize">{label.replace(/_/g, " ")}</span>
-        <span className="text-[10px] opacity-75 font-mono">[{vector.join(",")}]</span>
-      </span>
-    );
-  };
-
-  // Signal badge helper
-  const getSignalBadge = (signalType: string) => {
-    const st = signalType.toLowerCase();
-    if (st.includes("github")) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[11px] font-medium border border-emerald-200">
-          <GitBranch className="w-3 h-3" /> GitHub
-        </span>
-      );
+  const handleBubbleClick = React.useCallback((params: EChartClickParams) => {
+    const d = params.data as { clusterId?: string } | undefined;
+    if (d?.clusterId) {
+      setSelectedTrendId(d.clusterId);
     }
-    if (st.includes("research")) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-purple-50 text-purple-700 text-[11px] font-medium border border-purple-200">
-          <Sparkles className="w-3 h-3" /> Research
-        </span>
-      );
-    }
-    if (st.includes("hiring") || st.includes("job")) {
-      return (
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-700 text-[11px] font-medium border border-amber-200">
-          <Briefcase className="w-3 h-3" /> Hiring
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 text-sky-700 text-[11px] font-medium border border-sky-200">
-        <Newspaper className="w-3 h-3" /> News
-      </span>
-    );
-  };
+  }, []);
 
-  // Swimlanes grouped by company and filtered by signal type
-  const swimlanes = React.useMemo(() => {
-    if (!trendDetail) return [];
-    const map: Record<string, TimelineNode[]> = {};
-    trendDetail.companies_involved.forEach((comp) => {
-      map[comp] = [];
+  const competitorOptions = React.useMemo(() => {
+    const names: string[] = [];
+    companies.forEach((c) => {
+      if (!c.is_target && c.company_name) names.push(c.company_name);
     });
-    trendDetail.timeline.forEach((node) => {
-      const comp = node.company || "Other";
-      if (!map[comp]) map[comp] = [];
-      if (
-        timelineSignalFilter === "all" ||
-        node.signal_type.toLowerCase().includes(timelineSignalFilter.toLowerCase())
-      ) {
-        map[comp].push(node);
-      }
+    events.forEach((e) => {
+      if (e.company_name) names.push(e.company_name);
     });
-    return Object.entries(map).map(([comp, nodes]) => ({
-      company: comp,
-      nodes: nodes.sort(
-        (a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime()
-      ),
-    }));
-  }, [trendDetail, timelineSignalFilter]);
-
-  // Unique companies with detected sequences
-  const sequenceCompanies = React.useMemo(() => {
-    const set = new Set<string>();
-    sequences.forEach((s) => set.add(s.company_name));
-    return Array.from(set);
-  }, [sequences]);
-
-  // Filtered sequences based on user tab selection
-  const filteredSequences = React.useMemo(() => {
-    if (selectedSequenceCompany === "ALL") return sequences;
-    return sequences.filter(
-      (s) => s.company_name.toLowerCase() === selectedSequenceCompany.toLowerCase()
-    );
-  }, [sequences, selectedSequenceCompany]);
-
+    return dedupeCompanyNames(names);
+  }, [companies, events]);
 
   if (loading || pipeline?.is_active) {
     return (
@@ -555,563 +267,263 @@ export function TrendsPage() {
   }
 
   return (
-    <div className="space-y-8 pb-16">
+    <div className="space-y-5 pb-12">
       <FloatingPipelineIndicator
         pipeline={pipeline}
         justCompleted={pipelineJustCompleted}
         targetCompany={targetCompany}
       />
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[rgba(20,20,30,0.07)]">
+
+      {/* Top Header matching reference image */}
+      <motion.header
+        initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25 }}
+        className="flex flex-col md:flex-row md:items-center justify-between gap-4"
+      >
         <div>
-          <div className="app-eyebrow mb-2">
-            <span className="app-dot" />
-            Cross-Company Trend Evolution & Historical Memory
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/85 border border-indigo-200/60 shadow-2xs mb-2">
+            <span className="w-2 h-2 rounded-full bg-[#5b4fe9]" />
+            <span className="text-[11px] font-bold text-[#475569]">
+              Market Intelligence
+            </span>
           </div>
-          <h1 className="app-title-lg">
-            Market Signals & Storylines for <span className="app-gradient-text">{targetCompany}</span>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0f172a]">
+            Market Trends &amp;{" "}
+            <span className="app-gradient-text italic font-extrabold">Storylines</span>
           </h1>
-          <p className="app-caption mt-1 max-w-2xl">
-            Derived cross-company trends, momentum vectors, and multi-month sequence detection calculated from corroborated signals across hiring, compliance, pricing, proof, and strategic partnerships.
+          <p className="text-xs sm:text-sm text-[#64748b] mt-1">
+            Track emerging themes, understand competitive momentum and follow the events shaping the market.
           </p>
         </div>
 
-        <PrismButton variant="light" size="sm" onClick={loadTrends}>
-          <RefreshCw className="w-3.5 h-3.5 text-[#70717a]" />
-          <span>Refresh Intelligence</span>
-        </PrismButton>
-      </div>
-
-      {/* Top KPI Summary Metrics Bar */}
-      {trends.length > 0 && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="p-4 rounded-xl bg-white border border-[rgba(20,20,30,0.07)] shadow-xs">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                Total Storylines
-              </span>
-              <Layers className="w-4 h-4 text-indigo-500" />
-            </div>
-            <div className="text-2xl font-bold text-zinc-900">{kpis.totalCount}</div>
-            <div className="text-[11px] text-zinc-400 mt-0.5">Clustered & tracked</div>
+        {/* Date Range & Competitor Pill Dropdowns */}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/90 border border-indigo-200/70 shadow-2xs">
+            <Calendar className="w-3.5 h-3.5 text-[#5b4fe9]" />
+            <select
+              id="trends-date-range"
+              name="dateRange"
+              aria-label="Date range filter"
+              value={dateRange}
+              onChange={(e) => setDateRange(e.target.value as DateRangeKey)}
+              className="bg-transparent text-xs font-bold text-[#0f172a] focus:outline-none cursor-pointer"
+            >
+              <option value="6m">Last 6 Months</option>
+              <option value="3m">Last 3 Months</option>
+              <option value="1m">Last 30 Days</option>
+              <option value="all">All Time</option>
+            </select>
           </div>
 
-          <div className="p-4 rounded-xl bg-white border border-[rgba(20,20,30,0.07)] shadow-xs">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                High Velocity
-              </span>
-              <Flame className="w-4 h-4 text-emerald-500" />
-            </div>
-            <div className="text-2xl font-bold text-emerald-600">{kpis.surgingCount}</div>
-            <div className="text-[11px] text-zinc-400 mt-0.5">Surging or building</div>
+          <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/90 border border-indigo-200/70 shadow-2xs">
+            <Users className="w-3.5 h-3.5 text-[#5b4fe9]" />
+            <select
+              id="trends-competitor-filter"
+              name="companyFilter"
+              aria-label="Competitor filter"
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value)}
+              className="bg-transparent text-xs font-bold text-[#0f172a] focus:outline-none cursor-pointer"
+            >
+              <option value="all">All Competitors</option>
+              {competitorOptions.map((comp) => (
+                <option key={comp} value={comp}>
+                  {comp}
+                </option>
+              ))}
+            </select>
           </div>
+        </div>
+      </motion.header>
 
-          <div className="p-4 rounded-xl bg-white border border-[rgba(20,20,30,0.07)] shadow-xs">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                Cross-Company Waves
-              </span>
-              <Activity className="w-4 h-4 text-purple-500" />
-            </div>
-            <div className="text-2xl font-bold text-purple-600">{kpis.crossCompanyCount}</div>
-            <div className="text-[11px] text-zinc-400 mt-0.5">Multi-competitor shifts</div>
-          </div>
-
-          <div className="p-4 rounded-xl bg-white border border-[rgba(20,20,30,0.07)] shadow-xs">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">
-                Competitors Monitored
-              </span>
-              <Building2 className="w-4 h-4 text-blue-500" />
-            </div>
-            <div className="text-2xl font-bold text-zinc-900">{kpis.companiesCount}</div>
-            <div className="text-[11px] text-zinc-400 mt-0.5">Active across storylines</div>
-          </div>
+      {partialWarning && !error && (
+        <div className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-50/90 border border-amber-200 text-xs font-semibold text-amber-800">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{partialWarning}</span>
         </div>
       )}
 
-      {/* Visual Analytics: Longitudinal Trend Velocity & Storyline Wave Dynamics */}
-      {!loading && !error && trends.length > 0 && (
-        <div className="space-y-4">
-          <PrismSectionHeader
-            title="Longitudinal Trend Velocity & Storyline Dynamics"
-            subtitle="Trajectory curves across multi-week velocity vectors, momentum lifecycles, and competitor storyline exposure."
-            eyebrow="Trend Visual Analytics"
-            action={
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#70717a]">
-                <TrendingUp className="w-3.5 h-3.5 text-[#6e57dc]" />
-                <span>3-Week Acceleration Vectors</span>
-              </div>
-            }
-          />
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Chart 1: 3-Week Multi-Storyline Velocity Trajectory (Line Chart) */}
-            <PrismCard className="p-5">
-              <div className="pb-3 border-b border-[rgba(20,20,30,0.06)] mb-3">
-                <h3 className="text-sm font-bold text-[#17171b]">3-Week Storyline Velocity Trajectories</h3>
-                <p className="text-[11px] text-[#70717a] mt-0.5">Tracking velocity progression over W-2, W-1, and Current Week</p>
-              </div>
-
-              {trendVelocityPoints.length === 0 ? (
-                <div className="py-8 text-center text-xs text-[#9ca3af]">No multi-week trajectory data</div>
-              ) : (
-                <PrismLineChart
-                  points={trendVelocityPoints}
-                  series={trendVelocitySeries}
-                  height={190}
-                />
-              )}
-            </PrismCard>
-
-            {/* Chart 2: Storyline Momentum Lifecycle Split (Donut Chart) */}
-            <PrismCard className="p-5 flex flex-col justify-between">
-              <div className="flex items-center justify-between pb-3 border-b border-[rgba(20,20,30,0.06)] mb-3">
-                <div>
-                  <h3 className="text-sm font-bold text-[#17171b]">Momentum Lifecycle Distribution</h3>
-                  <p className="text-[11px] text-[#70717a] mt-0.5">Surging, Building, Fading, and Transient market storylines</p>
-                </div>
-                <span className="app-pill bg-emerald-50 text-emerald-700 text-[10px] font-bold">
-                  {trends.length} Storylines
-                </span>
-              </div>
-
-              {momentumLifecycleDonut.length === 0 ? (
-                <div className="py-8 text-center text-xs text-[#9ca3af]">No momentum lifecycle data</div>
-              ) : (
-                <PrismDonutChart
-                  data={momentumLifecycleDonut}
-                  centerLabel="Storylines"
-                  centerValue={trends.length}
-                  size={180}
-                  thickness={22}
-                />
-              )}
-            </PrismCard>
-
-            {/* Chart 3: Competitor Storyline Engagement (Horizontal Bar Chart) */}
-            <PrismCard className="p-5">
-              <div className="flex items-center justify-between pb-3 border-b border-[rgba(20,20,30,0.06)] mb-3">
-                <div>
-                  <h3 className="text-sm font-bold text-[#17171b]">Competitor Storyline Exposure</h3>
-                  <p className="text-[11px] text-[#70717a] mt-0.5">Number of evolving market storylines involving each competitor</p>
-                </div>
-                <span className="app-pill bg-purple-50 text-[#6e57dc] text-[10px] font-bold">
-                  Storyline Drivers
-                </span>
-              </div>
-
-              {competitorStorylineBars.length === 0 ? (
-                <div className="py-8 text-center text-xs text-[#9ca3af]">No competitor involvement recorded</div>
-              ) : (
-                <PrismHorizontalBarChart
-                  items={competitorStorylineBars}
-                />
-              )}
-            </PrismCard>
-
-            {/* Chart 4: Evidence Channel Distribution fueling trends (Donut Chart) */}
-            <PrismCard className="p-5 flex flex-col justify-between">
-              <div className="flex items-center justify-between pb-3 border-b border-[rgba(20,20,30,0.06)] mb-3">
-                <div>
-                  <h3 className="text-sm font-bold text-[#17171b]">Trend Evidence Channel Mix</h3>
-                  <p className="text-[11px] text-[#70717a] mt-0.5">Corroborating signal sources fueling active trend clusters</p>
-                </div>
-                <span className="app-pill bg-sky-50 text-sky-700 text-[10px] font-bold">
-                  Multi-Source
-                </span>
-              </div>
-
-              {trendSignalMixDonut.length === 0 ? (
-                <div className="py-8 text-center text-xs text-[#9ca3af]">No signal breakdown available</div>
-              ) : (
-                <PrismDonutChart
-                  data={trendSignalMixDonut}
-                  centerLabel="Signals"
-                  size={180}
-                  thickness={22}
-                />
-              )}
-            </PrismCard>
-          </div>
-        </div>
-      )}
-
-      {loading ? (
-        <PrismLoadingSkeleton count={3} />
-      ) : error ? (
+      {error ? (
         <PrismEmptyState
-          title="Could Not Compute Trends"
+          title="Could Not Load Market Trends"
           description={error}
           actionText="Retry"
-          onAction={loadTrends}
+          onAction={loadData}
+        />
+      ) : trends.length === 0 && events.length === 0 ? (
+        <PrismEmptyState
+          title="No Trends or Market Events Yet"
+          description={`PrismIQ has not detected trends or market events for ${targetCompany} yet. Trigger a Sweep to populate live intelligence.`}
+          actionText="Go to Overview"
+          actionHref="/app"
         />
       ) : (
-        <div className="space-y-12">
-          {/* ========================================================================= */}
-          {/* CROSS-CHANNEL SIGNAL CORRELATIONS BRIDGE */}
-          {/* ========================================================================= */}
-          <section className="pt-2">
-            <div className="p-5 rounded-2xl bg-gradient-to-r from-purple-50/80 via-indigo-50/50 to-blue-50/60 border border-purple-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-purple-600/10 flex items-center justify-center text-[#6e57dc] border border-purple-200 shrink-0">
-                  <Radio className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-purple-900 bg-white/90 px-2.5 py-0.5 rounded-full border border-purple-200">
-                      Point 4 • Signals &amp; Correlations
-                    </span>
+        <>
+          {/* Row 1: 1. Emerging Trends (8 cols) + 2. Momentum Leaders (4 cols) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            {/* 1. Emerging Trends Streamgraph */}
+            <motion.div
+              initial={prefersReduced ? false : { opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26 }}
+              className="lg:col-span-8 app-card p-5 flex flex-col justify-between"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-7 h-7 rounded-xl bg-indigo-50 text-[#5b4fe9] flex items-center justify-center shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#0f172a]">
+                      Emerging Trends
+                    </h2>
+                    <p className="text-[11px] text-[#64748b]">
+                      Rising themes across the market
+                    </p>
                   </div>
-                  <h3 className="text-base font-bold text-[#17171b] tracking-tight mt-1">
-                    Multi-Channel Signal Correlation Engine &amp; 5-Stage Pipeline
-                  </h3>
-                  <p className="text-xs text-[#70717a] mt-0.5 max-w-xl">
-                    Explore GitHub commits, engineering careers, pricing shifts, and PR releases correlated into high-confidence patterns and defensive counter-playbooks.
-                  </p>
+                </div>
+
+                {/* Interactive Theme Legend */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {emergingSeries.themesWithGrowth.map((th) => {
+                    const isActive = activeThemeId === th.id;
+                    return (
+                      <button
+                        key={th.id}
+                        type="button"
+                        onClick={() =>
+                          setActiveThemeId(isActive ? null : th.id)
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${isActive
+                            ? "bg-[#0f172a] text-white border-[#0f172a]"
+                            : "bg-white/80 text-[#334155] border-indigo-100 hover:bg-white"
+                          }`}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: th.color }}
+                        />
+                        <span>{th.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <a
-                href="/app/signals"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-black text-xs font-bold text-white shadow-xs transition-all whitespace-nowrap self-start sm:self-auto group"
-              >
-                <span>View Signals &amp; Playbooks</span>
-                <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform text-purple-300" />
-              </a>
-            </div>
-          </section>
-
-          {/* ========================================================================= */}
-          {/* TREND EVOLUTION & CROSS-COMPANY STORYLINES */}
-          {/* ========================================================================= */}
-          <section className="space-y-6 pt-6 border-t border-[rgba(20,20,30,0.08)]">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#6e57dc]/10 text-[#6e57dc] border border-[#6e57dc]/20">
-                    <TrendingUp className="w-3.5 h-3.5" />
-                    Cross-Company Storylines
-                  </span>
-                  <span className="text-xs text-[#70717a]">•</span>
-                  <span className="text-xs text-[#70717a] font-medium">
-                    {trends.length} Active Storylines
-                  </span>
+              {emergingSeries.buckets.length === 0 ? (
+                <div className="py-16 text-center text-xs text-[#64748b]">
+                  No timeline signal data in the selected window.
                 </div>
-                <h2 className="text-xl font-bold text-[#17171b] tracking-tight mt-1">
-                  Trend Evolution Engine
+              ) : (
+                <EChart
+                  option={emergingStreamOption}
+                  onChartClick={handleStreamClick}
+                  className="w-full h-[250px]"
+                  ariaLabel="Emerging Trends streamgraph"
+                />
+              )}
+            </motion.div>
+
+            {/* 2. Momentum Leaders */}
+            <MomentumLeadersCard
+              leaders={leaders}
+              selectedCompanyFilter={companyFilter}
+              onSelectCompany={setCompanyFilter}
+            />
+          </div>
+
+          {/* Row 2: 3. Company vs Theme Activity Heatmap */}
+          <CompanyThemeHeatmapCard
+            matrix={heatmapMatrix}
+            onOpenEvidence={openEvidence}
+          />
+
+          {/* Row 3: Storyline Landscape (4. Strategic Trend Bubble Matrix + 5. Active Storylines) */}
+          <motion.section
+            initial={prefersReduced ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, delay: 0.12 }}
+            className="app-card p-5 space-y-4"
+          >
+            <div className="flex items-center gap-2.5 pb-2 border-b border-indigo-100/70">
+              <span className="w-7 h-7 rounded-xl bg-indigo-50 text-[#5b4fe9] flex items-center justify-center">
+                <Share2 className="w-4 h-4" />
+              </span>
+              <div>
+                <h2 className="text-sm font-extrabold text-[#0f172a]">
+                  Storyline Landscape
                 </h2>
-                <p className="text-xs text-[#70717a] mt-0.5">
-                  Chronological swimlanes, momentum vectors, and audited competitor absence tracking.
+                <p className="text-[11px] text-[#64748b]">
+                  Explore how market themes are developing and which competitors are shaping them.
                 </p>
               </div>
             </div>
 
-            {trends.length === 0 ? (
-              <PrismEmptyState
-                icon={<TrendingUp className="w-6 h-6" />}
-                title="No Active Trend Storylines"
-                description={`PrismIQ has not yet detected multi-event storylines for ${targetCompany}. Nightly intelligence runs will automatically cluster and evolve trends.`}
-                actionText="Trigger Intelligence Sweep"
-                actionHref="/app"
-              />
-            ) : (
-              <div className="space-y-8">
-                {/* Controls & Filter Bar */}
-                <div className="flex flex-wrap items-center gap-3 p-3 bg-white border border-[rgba(20,20,30,0.07)] rounded-xl shadow-xs">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-500 pr-2 border-r border-zinc-200">
-                    <Filter className="w-3.5 h-3.5" />
-                    <span>Filters:</span>
-                  </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              {/* 4. Strategic Trend Bubble Matrix */}
+              <div className="lg:col-span-7 flex flex-col justify-between rounded-2xl bg-white/65 border border-indigo-100/80 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h3 className="text-sm font-extrabold text-[#0f172a]">
+                    Strategic Trend Bubble Matrix
+                  </h3>
 
-                  {/* Company Filter */}
-                  <select
-                    value={selectedCompanyFilter}
-                    onChange={(e) => setSelectedCompanyFilter(e.target.value)}
-                    className="text-xs bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 font-medium text-zinc-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  >
-                    <option value="all">All Companies</option>
-                    {companies.map((c) => (
-                      <option key={c.company_name} value={c.company_name}>
-                        {c.company_name}
-                      </option>
-                    ))}
-                  </select>
-
-                  {/* Momentum Filter */}
-                  <select
-                    value={selectedMomentumFilter}
-                    onChange={(e) => setSelectedMomentumFilter(e.target.value)}
-                    className="text-xs bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 font-medium text-zinc-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  >
-                    <option value="all">All Momentum</option>
-                    <option value="surging">Surging [Week 3 Peak]</option>
-                    <option value="building">Building [Week 2 &gt; 1]</option>
-                    <option value="fading">Fading [Inactive W3]</option>
-                    <option value="stable">Stable [Continuous]</option>
-                    <option value="transient">Transient [Single Event]</option>
-                  </select>
-
-                  {/* Type Filter */}
-                  <select
-                    value={selectedTypeFilter}
-                    onChange={(e) => setSelectedTypeFilter(e.target.value)}
-                    className="text-xs bg-zinc-50 border border-zinc-200 rounded-lg px-2.5 py-1.5 font-medium text-zinc-700 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                  >
-                    <option value="all">All Storyline Types</option>
-                    <option value="cross_company_trend">Cross-Company Trends</option>
-                    <option value="single_company_storyline">Single-Company Storylines</option>
-                  </select>
-
-                  <div className="ml-auto text-xs text-zinc-500 font-medium">
-                    Showing {filteredTrends.length} of {trends.length} Storylines
-                  </div>
-                </div>
-
-                {/* Main Grid: Left Trend Cards, Right Swimlane Timeline */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                  {/* Left: Trend Cards Column */}
-                  <div className="lg:col-span-4 space-y-3 max-h-[820px] overflow-y-auto pr-1">
-                    {filteredTrends.map((t) => {
-                      const isSelected = t.cluster_id === selectedTrendId;
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {MOMENTUM_LEGEND.map((item) => {
+                      const active = momentumFilter === item.key;
                       return (
-                        <div
-                          key={t.cluster_id}
-                          onClick={() => setSelectedTrendId(t.cluster_id)}
-                          className={`cursor-pointer p-4 rounded-xl border transition-all text-left ${
-                            isSelected
-                              ? "bg-white border-[#6e57dc] shadow-md ring-1 ring-[#6e57dc]"
-                              : "bg-white/80 border-[rgba(20,20,30,0.07)] hover:border-zinc-300 hover:bg-white"
-                          }`}
-                        >
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider font-mono">
-                        {t.cluster_id}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <MomentumSparkline vector={t.momentum.vector} label={t.momentum.label} />
-                        {getMomentumBadge(t.momentum)}
-                      </div>
-                    </div>
-
-                    <h3 className="font-semibold text-sm text-zinc-900 line-clamp-2 mb-2">
-                      {t.representative_title}
-                    </h3>
-
-                    <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
-                      {t.companies_involved.map((comp) => (
-                        <span
-                          key={comp}
-                          className="px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 text-[11px] font-semibold"
-                        >
-                          {comp}
-                        </span>
-                      ))}
-                    </div>
-
-                    {/* Signal proportion bar */}
-                    <div className="mb-2.5">
-                      <SignalMixBar breakdown={t.signal_breakdown} />
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-zinc-100 text-xs text-zinc-500 font-medium">
-                      <span>{t.distinct_story_count} Distinct Stories</span>
-                      <span className="capitalize text-zinc-400">
-                        {t.cluster_type.replace(/_/g, " ")}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Right: Swimlane Timeline & Details */}
-            <div className="lg:col-span-8 space-y-6">
-              {loadingDetail ? (
-                <PrismLoadingSkeleton count={2} />
-              ) : !trendDetail ? (
-                <PrismCard className="p-8 text-center text-zinc-400">
-                  Select a trend storyline to inspect chronological swimlanes.
-                </PrismCard>
-              ) : (
-                <div className="space-y-6">
-                  {/* Trend Detail Header Card */}
-                  <PrismCard className="p-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-zinc-100">
-                      <div>
-                        <div className="flex items-center gap-2 mb-1.5">
-                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 text-xs font-semibold border border-indigo-100">
-                            {trendDetail.cluster_type === "cross_company_trend"
-                              ? "Cross-Company Trend"
-                              : "Single-Company Storyline"}
-                          </span>
-                          <MomentumSparkline
-                            vector={trendDetail.momentum.vector}
-                            label={trendDetail.momentum.label}
-                          />
-                          {getMomentumBadge(trendDetail.momentum)}
-                        </div>
-                        <h2 className="text-xl font-bold text-zinc-900 leading-snug">
-                          {trendDetail.representative_title}
-                        </h2>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-4 text-xs">
-                      <div>
-                        <span className="text-zinc-400 block font-medium">Distinct Stories</span>
-                        <span className="font-bold text-zinc-800 text-sm">
-                          {trendDetail.distinct_story_count}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-400 block font-medium">Raw Signals</span>
-                        <span className="font-bold text-zinc-800 text-sm">
-                          {trendDetail.raw_event_count}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-400 block font-medium">Relevance Score</span>
-                        <span className="font-bold text-zinc-800 text-sm">
-                          {Math.round(trendDetail.relevance_score * 100)}%
-                        </span>
-                      </div>
-                      <div>
-                        <span className="text-zinc-400 block font-medium">Primary Focus</span>
-                        <span className="font-bold text-zinc-800 text-sm">
-                          {trendDetail.primary_category || "Technology"}
-                        </span>
-                      </div>
-                    </div>
-                  </PrismCard>
-
-                  {/* Horizontal Swimlane Timeline Card */}
-                  <PrismCard className="p-6 overflow-hidden">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-                      <div>
-                        <h3 className="app-title-sm">Storyline Chronology (Swimlanes)</h3>
-                        <p className="text-xs text-zinc-500 mt-0.5">
-                          Chronological sequence grouped by corporate group. Click any node to open verified Evidence Ledger.
-                        </p>
-                      </div>
-
-                      {/* Source Legend & Filter */}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        {["all", "news", "research", "github", "hiring"].map((st) => (
-                          <button
-                            key={st}
-                            onClick={() => setTimelineSignalFilter(st)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-medium capitalize transition-all ${
-                              timelineSignalFilter === st
-                                ? "bg-zinc-900 text-white shadow-2xs"
-                                : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() =>
+                            setMomentumFilter(active ? "all" : item.key)
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${active
+                              ? "bg-[#0f172a] text-white border-[#0f172a]"
+                              : "bg-white text-[#475569] border-indigo-100 hover:border-indigo-300"
                             }`}
-                          >
-                            {st === "all" ? "All Sources" : st}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Swimlanes Container */}
-                    <div className="space-y-6">
-                      {swimlanes.map((lane) => (
-                        <div key={lane.company} className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-xs text-zinc-800 px-2 py-0.5 bg-zinc-100 rounded">
-                              {lane.company}
-                            </span>
-                            <span className="text-[11px] text-zinc-400 font-medium">
-                              ({lane.nodes.length} events)
-                            </span>
-                          </div>
-
-                          {/* Node Row */}
-                          <div className="flex items-stretch gap-3 overflow-x-auto pb-2 pt-1">
-                            {lane.nodes.map((node, idx) => (
-                              <div
-                                key={node.event_id || idx}
-                                onClick={() =>
-                                  openEvidence({
-                                    company_name: node.company || lane.company,
-                                    title: node.title,
-                                    why_it_matters: `Cross-company storyline event (${
-                                      node.node_class === "first_party"
-                                        ? "1st Party Direct Announcement"
-                                        : "3rd Party Corroboration"
-                                    }). Grounded in validated market signals.`,
-                                    raw_excerpt: node.title,
-                                    url: node.source_url,
-                                    source: node.signal_type,
-                                    published_at: node.published_at,
-                                    confidence: "High",
-                                    tier: "Must-Know",
-                                  })
-                                }
-                                className="min-w-[280px] max-w-[320px] bg-zinc-50/80 hover:bg-white border border-zinc-200/80 hover:border-[#6e57dc] rounded-xl p-3.5 transition-all shadow-2xs hover:shadow-md cursor-pointer flex flex-col justify-between group"
-                              >
-                                <div>
-                                  <div className="flex items-center justify-between gap-1 mb-2">
-                                    {getSignalBadge(node.signal_type)}
-                                    <span className="text-[10px] font-semibold text-zinc-400 font-mono">
-                                      {node.node_class === "first_party" ? "1st Party" : "3rd Party"}
-                                    </span>
-                                  </div>
-
-                                  <h4 className="text-xs font-semibold text-zinc-900 group-hover:text-indigo-600 line-clamp-3 leading-snug mb-2 transition-colors">
-                                    {node.title}
-                                  </h4>
-                                </div>
-
-                                <div className="pt-2 border-t border-zinc-100 flex items-center justify-between text-[11px] text-zinc-500">
-                                  <span>{node.published_at ? node.published_at.slice(0, 10) : "Undated"}</span>
-                                  <span className="inline-flex items-center gap-0.5 text-[#6e57dc] group-hover:underline font-semibold">
-                                    <span>Evidence</span>
-                                    <ChevronRight className="w-3 h-3" />
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </PrismCard>
-
-                  {/* Audited Absences Section */}
-                  {trendDetail.audited_absences && trendDetail.audited_absences.length > 0 && (
-                    <PrismCard className="p-6 border-dashed">
-                      <div className="flex items-center gap-2 mb-3">
-                        <ShieldCheck className="w-4 h-4 text-zinc-500" />
-                        <h3 className="app-title-sm text-zinc-700">Audited Absence Log</h3>
-                      </div>
-                      <p className="text-xs text-zinc-500 mb-4">
-                        Explicit verification of tracked competitors with zero activity in this storyline window.
-                      </p>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        {trendDetail.audited_absences.map((abs) => (
-                          <div
-                            key={abs.company}
-                            className="flex items-center justify-between p-3 rounded-lg bg-zinc-50 border border-zinc-200 text-xs"
-                          >
-                            <span className="font-semibold text-zinc-700">{abs.company}</span>
-                            <span className="text-zinc-500 text-[11px] font-mono">{abs.audit_note}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </PrismCard>
-                  )}
+                        >
+                          <span className={`w-2 h-2 rounded-full ${item.dot}`} />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              )}
+
+                {scopedTrends.length === 0 ? (
+                  <div className="py-16 text-center text-xs text-[#64748b]">
+                    No storylines match the active competitor filter.
+                  </div>
+                ) : (
+                  <EChart
+                    option={referenceBubbleOption}
+                    onChartClick={handleBubbleClick}
+                    className="w-full h-[290px]"
+                    ariaLabel="Strategic Trend Bubble Matrix"
+                  />
+                )}
+              </div>
+
+              {/* 5. Active Storylines */}
+              <ActiveStorylinesList
+                trends={bubbleFilteredTrends}
+                selectedTrendId={effectiveSelectedTrendId}
+                onSelectTrend={setSelectedTrendId}
+                events={scopedEvents}
+                onOpenEvidence={openEvidence}
+              />
             </div>
-          </div>
-        </div>
+          </motion.section>
+
+          {/* Row 4: 6. Significant Market Events Timeline */}
+          <SignificantMarketEventsCard
+            events={significantEventsData.milestones}
+            axisLabels={significantEventsData.axisLabels}
+            onOpenEvidence={openEvidence}
+          />
+        </>
       )}
-    </section>
-  </div>
-)}
-</div>
-);
+    </div>
+  );
 }

@@ -143,3 +143,40 @@ def test_amazon_india_overview():
     assert res["metrics"]["tracked_competitors"]["value"] in (5, 6)
     assert "Flipkart" in res["competitive_landscape"]["competitors"]
     assert "Meesho" in res["competitive_landscape"]["competitors"]
+
+
+def test_overview_competitor_filter_and_7_sections(client):
+    res = get_overview_intelligence(
+        "Meesho",
+        time_range="6m",
+        tenant_id="8553449a-c998-4727-be01-9aeb724038cb",
+        competitor="Flipkart",
+    )
+    assert res["target_company"] == "Meesho"
+    assert res["selected_competitor"] == "Flipkart"
+    assert "Amazon India" in res["all_competitors"]
+    assert res["metrics"]["tracked_competitors"]["value"] == 1
+    assert res["metrics"]["verified_events"]["value"] > 0
+    assert res["executive_summary"]["has_summary"] is True
+    assert "Flipkart" in res["executive_summary"]["headline"]
+    assert all(item["competitor"] == "Flipkart" for item in res["what_deserves_attention"])
+    assert res["what_deserves_attention"][0]["sources_count"] >= 1
+    cov = res["intelligence_coverage"]
+    assert cov["external"]["sources_count"] >= 1
+    assert 0 <= cov["coverage_quality"]["score"] <= 100
+    assert res["sync_status"]["state"] in ("syncing", "synchronized", "awaiting_sync")
+
+    api_res = client.get(
+        "/api/overview?company=Meesho&range=6m&competitor=Flipkart&tenant_id=8553449a-c998-4727-be01-9aeb724038cb"
+    )
+    assert api_res.status_code == 200
+    assert api_res.json()["selected_competitor"] == "Flipkart"
+
+
+def test_overview_empty_state_has_no_fabricated_coverage():
+    res = get_overview_intelligence("Unknown Corp")
+    assert res["executive_summary"]["has_summary"] is False
+    assert res["intelligence_coverage"]["coverage_quality"]["score"] == 0
+    assert res["intelligence_coverage"]["external"]["sources_count"] == 0
+    assert res["intelligence_coverage"]["internal"]["insights_count"] == 0
+    assert res["sync_status"]["state"] == "awaiting_sync"
