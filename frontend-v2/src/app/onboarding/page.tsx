@@ -812,7 +812,7 @@ export default function OnboardingPage() {
                     <AlertCircle className="h-8 w-8 text-red-500 mx-auto" />
                     <div className="space-y-1 text-xs text-red-800">
                       <p className="font-bold">Discovery encounter notice</p>
-                      <p>{discoveryError}</p>
+                      <p className="break-words">{discoveryError}</p>
                     </div>
                     <div className="flex items-center justify-center gap-3 pt-2">
                       <button

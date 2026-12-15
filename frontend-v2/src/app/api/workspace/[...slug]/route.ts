@@ -74,6 +74,14 @@ async function proxy(req: NextRequest, context: { params: Promise<{ slug: string
       const json = JSON.parse(text);
       return NextResponse.json(json, { status: res.status });
     } catch {
+      const trimmed = text.trim();
+      const isHtml = /^<!doctype|^<html/i.test(trimmed) || trimmed.includes("<style>");
+      if (!res.ok && isHtml) {
+        return NextResponse.json(
+          { detail: `Upstream service temporarily unavailable (${res.status}). Please retry.` },
+          { status: res.status }
+        );
+      }
       return new NextResponse(text, { status: res.status });
     }
   } catch (err: any) {

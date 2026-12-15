@@ -941,7 +941,16 @@ export async function discoverCompetitors(
 
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Discovery failed (${res.status}): ${errText}`);
+    let message = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      message = parsed.detail || parsed.error || errText;
+    } catch {
+      if (/^<!doctype|^<html/i.test(errText.trim()) || errText.includes("<style>")) {
+        message = "Upstream service temporarily unavailable. Please retry in a moment.";
+      }
+    }
+    throw new Error(`Discovery failed (${res.status}): ${message}`);
   }
   return res.json();
 }
