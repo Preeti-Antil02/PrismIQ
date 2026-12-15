@@ -273,3 +273,105 @@ def test_onboarding_confirm_with_new_tenant_uuid(client):
     assert len(data["tracked_companies"]) == 3
 
 
+def test_domain_and_parent_brand_deduplication():
+    """Verify same competitor under multiple product names or shared domain collapses to one entry."""
+    mock_sources = [
+        {"title": "Stripe vs Adyen vs PayPal", "url": "https://example.com/1", "text": "Payment processors"}
+    ]
+    mock_llm_resp = {
+        "profile": {"summary": "Payments infrastructure", "segments": []},
+        "candidates": [
+            {"name": "Adyen", "website": "adyen.com", "confidence": "High", "tier": "core"},
+            {"name": "Adyen MarketPay", "website": "adyen.com", "confidence": "Medium", "tier": "core"},
+            {"name": "PayPal (Braintree)", "website": "paypal.com", "confidence": "High", "tier": "core"},
+            {"name": "PayPal for Marketplaces (formerly PayPal Adaptive Payments)", "website": "paypal.com", "confidence": "High", "tier": "core"},
+        ],
+    }
+    res = discovery_agent.run_with_meta(
+        "Stripe",
+        sources=mock_sources,
+        call_groq_fn=lambda s, u: mock_llm_resp,
+    )
+    names = [c["name"] for c in res["candidates"]]
+    assert len(names) == 2
+    assert "Adyen" in names
+    assert "PayPal (Braintree)" in names
+
+
+def test_target_subbrand_and_garbage_exclusion():
+    """Verify target sub-products and non-entity phrases are rejected."""
+    assert discovery_agent._is_target_self_or_subbrand("Microsoft Windows", "microsoftwindows.com", "Microsoft")
+    assert discovery_agent._is_target_self_or_subbrand("OpenAI o3", "openaio3.com", "OpenAI")
+    assert discovery_agent._is_target_self_or_subbrand("ChatGPT", "chatgpt.com", "OpenAI")
+    assert discovery_agent._is_target_self_or_subbrand("Waze", "waze.com", "Google")
+    assert not discovery_agent._is_target_self_or_subbrand("Google", "google.com", "Microsoft")
+
+    for bad in [
+        "List of unicorn startup companies",
+        "Neon with honest tradeoffs",
+        "OpenTelemetry support",
+        "developers' experience",
+        "campaigns",
+        "automations",
+        "more",
+        "Linear actuator",
+    ]:
+        assert discovery_agent._clean_heuristic_candidate(bad, "Linear") == ""
+
+
+def test_no_wikipedia_backfill_pollution_when_llm_succeeds():
+    """Verify Wikipedia titles are not injected as hybrid_enrichment when LLM returns < 8 candidates."""
+    mock_sources = [
+        {"source_type": "wikipedia", "title": "Wikipedia: Linear A", "url": "https://en.wikipedia.org/wiki/Linear_A", "text": "Ancient script"},
+        {"source_type": "wikipedia", "title": "Wikipedia: Linear actuator", "url": "https://en.wikipedia.org/wiki/Linear_actuator", "text": "Mechanical device"},
+    ]
+    mock_llm_resp = {
+        "profile": {"summary": "Issue tracking", "segments": []},
+        "candidates": [
+            {"name": "Atlassian Jira", "website": "atlassian.com", "confidence": "High", "tier": "core"},
+            {"name": "Asana", "website": "asana.com", "confidence": "High", "tier": "core"},
+        ],
+    }
+    res = discovery_agent.run_with_meta(
+        "Linear",
+        sources=mock_sources,
+        call_groq_fn=lambda s, u: mock_llm_resp,
+    )
+    names = [c["name"] for c in res["candidates"]]
+    assert names == ["Atlassian Jira", "Asana"]
+
+
+def test_x_com_substring_does_not_drop_box_wix_netflix_roblox():
+    """Verify host-boundary matching for DISQUALIFIED_DOMAINS does not drop box.com, wix.com, netflix.com, roblox.com."""
+    for name, domain in [("Box", "box.com"), ("Wix", "wix.com"), ("Netflix", "netflix.com"), ("Roblox", "roblox.com")]:
+        cleaned = discovery_agent._clean_heuristic_candidate({"name": name, "website": domain}, "Dropbox")
+        assert cleaned is not None, f"{name} ({domain}) was wrongly dropped by DISQUALIFIED_DOMAINS"
+    # Actual x.com should still be dropped
+    assert discovery_agent._clean_heuristic_candidate({"name": "Twitter", "website": "https://x.com/foo"}, "Meta") is None
+
+
+def test_subdomain_and_rebrand_deduplication():
+    """Verify aws.amazon.com + amazon.com and Brevo + Sendinblue collapse to single entries."""
+    mock_sources = [{"title": "Resend vs Brevo vs SES", "url": "https://example.com/1", "text": "Email APIs"}]
+    mock_llm_resp = {
+        "profile": {"summary": "Developer email API", "segments": []},
+        "candidates": [
+            {"name": "Brevo", "website": "brevo.com", "confidence": "High", "tier": "core"},
+            {"name": "Sendinblue", "website": "sendinblue.com", "confidence": "Medium", "tier": "core"},
+            {"name": "Amazon", "website": "amazon.com", "confidence": "High", "tier": "core"},
+            {"name": "Amazon Web Services", "website": "aws.amazon.com", "confidence": "High", "tier": "core"},
+        ],
+    }
+    res = discovery_agent.run_with_meta("Resend", sources=mock_sources, call_groq_fn=lambda s, u: mock_llm_resp)
+    names = [c["name"] for c in res["candidates"]]
+    assert len(names) == 2
+
+
+def test_suffix_and_subsidiary_self_exclusion():
+    """Verify 'v0 by Vercel' and subsidiary brands like Instagram (for Meta) are rejected."""
+    assert discovery_agent._is_target_self_or_subbrand("v0 by Vercel", "v0.dev", "Vercel")
+    assert discovery_agent._is_target_self_or_subbrand("Copilot by Microsoft", "copilot.microsoft.com", "Microsoft")
+    assert discovery_agent._is_target_self_or_subbrand("Instagram", "instagram.com", "Meta")
+    assert discovery_agent._is_target_self_or_subbrand("LinkedIn", "linkedin.com", "Microsoft")
+
+

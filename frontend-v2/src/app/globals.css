@@ -204,6 +204,10 @@
 }
 
 /* Base typography and body reset */
+html {
+  zoom: 0.8;
+}
+
 body {
   background-color: #08090C;
   color: #F3F4F6;
