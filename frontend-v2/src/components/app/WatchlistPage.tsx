@@ -279,7 +279,7 @@ export function WatchlistPage() {
               <Plus className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#9ca3af]" />
               <input
                 type="text"
-                placeholder="Enter competitor company name (e.g. Amazon, Myntra, Temu)..."
+                placeholder="Enter competitor company name..."
                 value={newCompanyName}
                 onChange={(e) => setNewCompanyName(e.target.value)}
                 className="app-search-input w-full max-w-none"

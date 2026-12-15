@@ -699,9 +699,9 @@ export function getImpactfulExecutiveSummary(
         badgeColor = "rose";
         action = `Audit internal dependencies for exposure; prepare customer trust communications emphasizing ${targetCompany}'s runtime isolation.`;
       } else if (isMerchantAcquisition) {
-        vector = "Merchant Acquisition Warfare";
+        vector = "Customer & Partner Acquisition";
         badgeColor = "rose";
-        action = `Defend supplier retention by reinforcing ${targetCompany}'s zero-cost fulfillment perks and AI catalog tools.`;
+        action = `Defend customer and partner retention by reinforcing ${targetCompany}'s onboarding experience and core value proposition.`;
       } else if (isRegulatory) {
         vector = "Regulatory Backlash & Market Recalibration";
         badgeColor = "amber";

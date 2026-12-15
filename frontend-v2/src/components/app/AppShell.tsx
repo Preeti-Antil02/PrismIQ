@@ -638,15 +638,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <aside
                 ref={sidebarRef}
                 style={{ top: "min(4rem, calc(100dvh - var(--app-sidebar-height, 0px)))" }}
-                className="sticky hidden md:flex self-start flex-col w-64 border-r border-white/60 bg-white/52 backdrop-blur-xl p-4 shrink-0"
+                className="sticky hidden md:flex self-start flex-col w-[264px] min-h-[calc(100dvh-4rem)] border-r border-white/60 bg-white/52 backdrop-blur-xl px-4 py-5 shrink-0"
               >
                 <nav className="space-y-6">
                   {NAV_SECTIONS.map((section) => (
                     <div key={section.title}>
-                      <div className="px-3 text-[10px] font-extrabold tracking-wider uppercase text-[#9ca3af] mb-2">
+                      <div className="px-3 text-[11px] font-extrabold tracking-wider uppercase text-[#9ca3af] mb-2">
                         {section.title}
                       </div>
-                      <ul className="space-y-1">
+                      <ul className="space-y-1.5">
                         {section.items.map((item) => {
                           const Icon = item.icon;
                           const isActive =
@@ -656,7 +656,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             <li key={item.name} className="relative">
                               <Link
                                 href={item.href}
-                                className={`relative flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${isActive
+                                className={`relative flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] font-semibold transition-colors ${isActive
                                   ? "text-[#5b4fe9] font-bold"
                                   : "text-[#475569] hover:text-[#0f172a] hover:bg-white/60"
                                   }`}
@@ -669,7 +669,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                                   />
                                 )}
                                 <Icon
-                                  className={`w-4 h-4 relative z-10 ${isActive ? "text-[#5b4fe9]" : "text-[#64748b]"
+                                  className={`w-[17px] h-[17px] relative z-10 ${isActive ? "text-[#5b4fe9]" : "text-[#64748b]"
                                     }`}
                                 />
                                 <span className="relative z-10">{item.name}</span>
@@ -766,7 +766,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
 
               {/* Main Content Viewport */}
-              <main className="flex-1 min-w-0 overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1536px] mx-auto w-full">
+              <main
+                className={`flex-1 min-w-0 overflow-y-auto mx-auto w-full ${
+                  pathname === "/app" || pathname === "/app/overview"
+                    ? "px-3 sm:px-4 lg:px-5 py-3 sm:py-3.5 max-w-none"
+                    : "px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1536px]"
+                }`}
+              >
                 {workspaceHydrated ? (
                   children
                 ) : (

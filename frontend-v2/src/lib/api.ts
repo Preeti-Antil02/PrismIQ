@@ -2872,7 +2872,7 @@ export interface IntelligenceDetailPayload {
 }
 
 export async function fetchOverview(
-  company: string = "Flipkart",
+  company: string = "",
   range: string = "6m",
   tenantId?: string,
   competitor?: string
@@ -2895,7 +2895,7 @@ export async function fetchOverview(
 
 export async function fetchIntelligenceDetail(
   detailId: string,
-  targetCompany: string = "Flipkart",
+  targetCompany: string = "",
   tenantId?: string
 ): Promise<IntelligenceDetailPayload> {
   const params = new URLSearchParams({ target_company: targetCompany });
@@ -2915,7 +2915,7 @@ export async function fetchIntelligenceDetail(
 
 export async function generateIntelligenceDeepAnalysis(
   detailId: string,
-  targetCompany: string = "Flipkart",
+  targetCompany: string = "",
   tenantId?: string
 ): Promise<IntelligenceDetailPayload> {
   const params = new URLSearchParams({ target_company: targetCompany });

@@ -800,7 +800,7 @@ export function OverviewPage() {
             </span>
           </div>
           <h1
-            className="text-3xl sm:text-[36px] font-extrabold tracking-tight text-[#0f172a] leading-tight"
+            className="text-3xl sm:text-[2.25rem] font-extrabold tracking-tight text-[#0f172a] leading-tight"
             suppressHydrationWarning
           >
             <span>{displayCompany}</span>

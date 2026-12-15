@@ -739,7 +739,7 @@ export default function OnboardingPage() {
                       required
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="e.g. PostHog, Vercel, Supabase, Stripe"
+                      placeholder="e.g. Your Company Name"
                       className="w-full px-3.5 py-2.5 text-sm bg-white border border-[rgba(20,20,30,0.14)] rounded-xl text-[#17171b] placeholder:text-[#9ea0a8] focus:outline-none focus:border-[#7c3aed] focus:ring-3 focus:ring-[#7c3aed]/15 transition-all"
                     />
                   </div>
@@ -753,7 +753,7 @@ export default function OnboardingPage() {
                       type="text"
                       value={companyWebsite}
                       onChange={(e) => setCompanyWebsite(e.target.value)}
-                      placeholder="e.g. eveo.in or https://posthog.com"
+                      placeholder="e.g. example.com or https://example.com"
                       className="w-full px-3.5 py-2.5 text-sm bg-white border border-[rgba(20,20,30,0.14)] rounded-xl text-[#17171b] placeholder:text-[#9ea0a8] focus:outline-none focus:border-[#7c3aed] focus:ring-3 focus:ring-[#7c3aed]/15 transition-all"
                     />
                     <p className="text-[11px] text-[#70717a]">
@@ -770,7 +770,7 @@ export default function OnboardingPage() {
                       rows={2}
                       value={companyDescription}
                       onChange={(e) => setCompanyDescription(e.target.value)}
-                      placeholder="e.g. Open-source product analytics, session recording, and feature flags"
+                      placeholder="e.g. B2B SaaS platform for developer analytics and workflow automation"
                       className="w-full px-3.5 py-2 text-sm bg-white border border-[rgba(20,20,30,0.14)] rounded-xl text-[#17171b] placeholder:text-[#9ea0a8] focus:outline-none focus:border-[#7c3aed] focus:ring-3 focus:ring-[#7c3aed]/15 transition-all resize-none"
                     />
                   </div>
@@ -1055,7 +1055,7 @@ export default function OnboardingPage() {
                         type="text"
                         value={newManualName}
                         onChange={(e) => setNewManualName(e.target.value)}
-                        placeholder="e.g. Segment, Mixpanel, Amplitude"
+                        placeholder="e.g. Competitor A, Competitor B"
                         className="flex-1 px-3 py-2 text-xs bg-white border border-[rgba(20,20,30,0.14)] rounded-lg focus:outline-none focus:border-purple-500"
                       />
                       <button

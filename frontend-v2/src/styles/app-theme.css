@@ -59,6 +59,17 @@
 /* ============================================================
    APPLICATION ROOT CONTAINER
    ============================================================ */
+/* Scale internal /app workspace to crisp 100% desktop density without affecting public pages */
+html:has(.prismiq-app-root) {
+  font-size: 13.5px;
+}
+
+@media (min-width: 1921px) {
+  html:has(.prismiq-app-root) {
+    font-size: 14.5px;
+  }
+}
+
 .prismiq-app-root {
   min-height: 100vh;
   position: relative;
@@ -74,7 +85,7 @@
    TYPOGRAPHY & ACCENTS
    ============================================================ */
 .app-title-lg {
-  font-size: 26px;
+  font-size: 1.625rem;
   font-weight: 800;
   letter-spacing: -0.03em;
   color: var(--app-ink);
@@ -82,7 +93,7 @@
 }
 
 .app-title-md {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 750;
   letter-spacing: -0.02em;
   color: var(--app-ink);
@@ -90,20 +101,20 @@
 }
 
 .app-title-sm {
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   color: var(--app-ink);
 }
 
 .app-caption {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--app-muted);
   line-height: 1.5;
 }
 
 .app-label-meta {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   color: var(--app-subtle);
   letter-spacing: 0.02em;
@@ -149,7 +160,7 @@
    ============================================================ */
 .app-card {
   border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: 20px;
+  border-radius: 1.25rem;
   background: rgba(255, 255, 255, 0.74);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -178,12 +189,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 0.5rem;
   border: 0;
-  border-radius: 12px;
-  padding: 9px 16px;
+  border-radius: 0.75rem;
+  padding: 0.5625rem 1rem;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 0.8125rem;
   cursor: pointer;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   text-decoration: none;
