@@ -14,7 +14,7 @@ export function DeliveryPage() {
   const [refreshTrigger, setRefreshTrigger] = React.useState(0);
 
   return (
-    <div className={`space-y-6 pb-16 ${deliveryTab === "routing" ? "max-w-3xl" : "max-w-6xl"}`}>
+    <div className="w-full space-y-6 pb-16">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-[rgba(20,20,30,0.07)]">
         <div>
           <div className="app-eyebrow mb-2">
@@ -45,11 +45,10 @@ export function DeliveryPage() {
         <button
           type="button"
           onClick={() => setDeliveryTab("drift")}
-          className={`pb-3 px-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${
-            deliveryTab === "drift"
+          className={`pb-3 px-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${deliveryTab === "drift"
               ? "border-amber-500 text-[#17171b] font-bold"
               : "border-transparent text-[#70717a] hover:text-[#17171b]"
-          }`}
+            }`}
         >
           <AlertTriangle className="w-4 h-4 text-amber-500" />
           <span>Global Drift Review Queue</span>
@@ -60,11 +59,10 @@ export function DeliveryPage() {
         <button
           type="button"
           onClick={() => setDeliveryTab("routing")}
-          className={`pb-3 px-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${
-            deliveryTab === "routing"
+          className={`pb-3 px-3 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 cursor-pointer ${deliveryTab === "routing"
               ? "border-[#17171b] text-[#17171b] font-bold"
               : "border-transparent text-[#70717a] hover:text-[#17171b]"
-          }`}
+            }`}
         >
           <Bell className="w-4 h-4" />
           <span>Notification Channels</span>

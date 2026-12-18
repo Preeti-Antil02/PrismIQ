@@ -177,6 +177,7 @@ export function OverviewPage() {
   const {
     targetCompany,
     tenantId,
+    config,
     pipeline,
     pipelineSyncVersion,
     pipelineJustCompleted,
@@ -767,6 +768,10 @@ export function OverviewPage() {
     null;
   const syncFormatted = syncIso ? formatRelativeTime(syncIso) : null;
   const isSweepRunning = Boolean(isSweeping || pipeline?.is_active || overview?.sync_status?.is_active);
+  const hasCompetitors =
+    Boolean(config?.has_competitors || (config?.competitors && config.competitors.length > 0)) ||
+    allCompetitors.length > 0 ||
+    kpiCompetitors > 0;
 
   return (
     <div className="space-y-5 pb-8">
@@ -814,7 +819,8 @@ export function OverviewPage() {
         </div>
 
         {/* Context Controls: Competitor Scope · Date Range · Sync Status · Sweep */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {hasCompetitors && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
           {/* Selected Competitor Dropdown */}
           <div className="relative inline-flex items-center">
             <Filter className="w-3.5 h-3.5 text-[#5b4fe9] absolute left-3 pointer-events-none" />
@@ -891,7 +897,41 @@ export function OverviewPage() {
             <span>{isSweepRunning ? "Sweeping" : "Sweep"}</span>
           </button>
         </div>
+        )}
       </motion.section>
+
+      {!hasCompetitors ? (
+        <motion.section
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.25, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+          aria-label="Competitor Selection Required"
+          className="app-card p-8 sm:p-10 text-center max-w-2xl mx-auto mt-6 space-y-5"
+        >
+          <div className="w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-200/70 flex items-center justify-center mx-auto">
+            <Users className="w-7 h-7 text-[#5b4fe9]" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-extrabold text-[#0f172a] tracking-tight">
+              Select competitors for {displayCompany} first
+            </h2>
+            <p className="text-sm text-[#64748b] max-w-md mx-auto leading-relaxed">
+              Your workspace does not have any confirmed competitors yet. Choose at least one competitor to unlock your Overview dashboard and run your first intelligence Sweep.
+            </p>
+          </div>
+          <div className="pt-1 flex items-center justify-center">
+            <Link
+              href="/app/competitors"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#5b4fe9] hover:bg-[#4f46e5] text-white text-sm font-bold shadow-sm transition-colors"
+            >
+              <Users className="w-4 h-4" />
+              <span>Select Competitors</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+        </motion.section>
+      ) : (
+        <>
 
       {/* =================================================================== */}
       {/* 02 · Market snapshot — Competitive Intelligence KPIs                */}
@@ -1453,6 +1493,8 @@ export function OverviewPage() {
           </motion.div>
         )}
       </AnimatePresence>
+        </>
+      )}
     </div>
   );
 }

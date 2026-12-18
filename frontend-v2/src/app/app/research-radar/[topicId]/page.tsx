@@ -92,7 +92,7 @@ export default function SingleTopicDetailPage() {
 
   return (
     <>
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <div className="w-full space-y-8 pb-12">
         {/* Navigation Breadcrumb */}
         <div>
           <button

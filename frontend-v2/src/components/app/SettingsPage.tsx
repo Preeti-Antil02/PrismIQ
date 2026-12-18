@@ -63,7 +63,7 @@ export function SettingsPage() {
   const lastSyncFormatted = lastSyncIso ? formatRelativeTime(lastSyncIso) : null;
 
   return (
-    <div className="max-w-4xl space-y-6 pb-12">
+    <div className="w-full space-y-6 pb-12">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[rgba(20,20,30,0.07)]">
         <div>
@@ -125,11 +125,10 @@ export function SettingsPage() {
               key={ws.tenant_id}
               type="button"
               onClick={() => switchWorkspace(ws.tenant_id)}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
-                tenantId === ws.tenant_id
+              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${tenantId === ws.tenant_id
                   ? "bg-indigo-50/80 border-indigo-300 shadow-xs"
                   : "bg-white border-[rgba(20,20,30,0.08)] hover:bg-zinc-50"
-              }`}
+                }`}
             >
               <div className="font-extrabold text-sm text-[#17171b] mb-0.5">
                 {ws.target}

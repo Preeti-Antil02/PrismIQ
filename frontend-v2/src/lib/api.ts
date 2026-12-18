@@ -1205,7 +1205,45 @@ export async function triggerPipelineRun(
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Failed to trigger pipeline (${res.status}): ${text}`);
+    let detail = "";
+    try {
+      const parsed = JSON.parse(text);
+      const rawError = parsed?.detail || parsed?.error || "";
+      if (typeof rawError === "string") {
+        // Unwrap proxy messages like: Backend returned 400: {"detail":"..."}
+        const nestedMatch = rawError.match(/\{[\s\S]*\}/);
+        if (nestedMatch) {
+          try {
+            const nested = JSON.parse(nestedMatch[0]);
+            detail = nested?.detail || nested?.error || rawError;
+          } catch {
+            detail = rawError;
+          }
+        } else {
+          detail = rawError;
+        }
+      }
+    } catch {
+      detail = text;
+    }
+
+    const lower = detail.toLowerCase();
+    if (
+      lower.includes("workspace configuration is incomplete") ||
+      lower.includes("at least one competitor")
+    ) {
+      const err = new Error(
+        "Please select and confirm at least one competitor before running a Sweep."
+      ) as Error & { code?: string };
+      err.code = "MISSING_COMPETITORS";
+      throw err;
+    }
+
+    const cleanMessage =
+      detail && !detail.trim().startsWith("{")
+        ? detail.replace(/^Backend returned \d+:\s*/i, "").trim()
+        : "Unable to start Sweep right now. Please try again.";
+    throw new Error(cleanMessage || "Unable to start Sweep right now. Please try again.");
   }
   return res.json();
 }

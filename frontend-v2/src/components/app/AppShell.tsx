@@ -29,6 +29,8 @@ import {
   Plus,
   MessageSquare,
   Target,
+  AlertCircle,
+  ArrowRight,
 } from "lucide-react";
 import { useAuth } from "@/lib/AuthContext";
 import { createTenantToken, isValidUuid, DEFAULT_TENANT_ID } from "@/lib/auth";
@@ -262,7 +264,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [pipeline, setPipeline] = React.useState<PipelineProgress | null>(null);
   const [pipelineSyncVersion, setPipelineSyncVersion] = React.useState(0);
   const [pipelineJustCompleted, setPipelineJustCompleted] = React.useState(false);
+  const [sweepNotice, setSweepNotice] = React.useState<{
+    message: string;
+    needsCompetitors?: boolean;
+  } | null>(null);
   const completionTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    if (config?.has_competitors) {
+      setSweepNotice(null);
+    }
+  }, [config?.has_competitors]);
   const [isSweeping, setIsSweeping] = React.useState(false);
 
   // Evidence Drawer state
@@ -417,16 +429,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   // Trigger sweep
   const triggerSweep = React.useCallback(async () => {
+    const hasConfiguredCompetitors = Boolean(
+      config?.has_competitors || (config?.competitors && config.competitors.length > 0)
+    );
+    if (config && !hasConfiguredCompetitors) {
+      setSweepNotice({
+        message: "Select and confirm at least one competitor before running a Sweep.",
+        needsCompetitors: true,
+      });
+      return;
+    }
+
+    setSweepNotice(null);
     setIsSweeping(true);
     try {
       await triggerPipelineRun(false, undefined, activeTenantId);
       await checkPipeline();
     } catch (err: any) {
-      alert(`Sweep trigger error: ${err.message}`);
+      setSweepNotice({
+        message: err?.message || "Unable to start Sweep right now. Please try again.",
+        needsCompetitors: err?.code === "MISSING_COMPETITORS",
+      });
     } finally {
       setIsSweeping(false);
     }
-  }, [checkPipeline, activeTenantId]);
+  }, [checkPipeline, activeTenantId, config]);
 
   return (
     <WorkspaceContext.Provider
@@ -767,12 +794,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
               {/* Main Content Viewport */}
               <main
-                className={`flex-1 min-w-0 overflow-y-auto mx-auto w-full ${
-                  pathname === "/app" || pathname === "/app/overview"
-                    ? "px-3 sm:px-4 lg:px-5 py-3 sm:py-3.5 max-w-none"
-                    : "px-4 sm:px-6 lg:px-8 py-5 sm:py-6 max-w-[1536px]"
-                }`}
+                className={`flex-1 min-w-0 overflow-y-auto w-full max-w-none ${pathname === "/app" || pathname === "/app/overview"
+                    ? "px-3 sm:px-4 lg:px-5 py-3 sm:py-3.5"
+                    : "px-3 sm:px-4 lg:px-5 py-4 sm:py-5"
+                  }`}
               >
+                {sweepNotice && (
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-2xl border border-amber-200/90 bg-amber-50/95 backdrop-blur-md px-4 py-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start sm:items-center gap-2.5 text-xs font-semibold text-amber-950">
+                      <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                      <span>{sweepNotice.message}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                      {sweepNotice.needsCompetitors && (
+                        <Link
+                          href="/app/competitors"
+                          onClick={() => setSweepNotice(null)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#5b4fe9] hover:bg-[#4f46e5] text-white text-xs font-bold transition-colors"
+                        >
+                          <Users className="w-3.5 h-3.5" />
+                          <span>Select Competitors</span>
+                          <ArrowRight className="w-3 h-3" />
+                        </Link>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSweepNotice(null)}
+                        aria-label="Dismiss notice"
+                        className="p-1 rounded-lg text-amber-700 hover:bg-amber-100 transition-colors cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {workspaceHydrated ? (
                   children
                 ) : (

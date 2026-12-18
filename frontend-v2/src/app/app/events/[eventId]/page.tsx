@@ -112,22 +112,22 @@ export default function EventDetailPage() {
         (normalizeConfidence(event.inference_confidence) as ConfidenceScore) || "Medium",
       inferenceRationale:
         event.why_it_matters &&
-        !event.why_it_matters.toLowerCase().includes("rate limit") &&
-        !event.why_it_matters.toLowerCase().includes("analysis unavailable")
+          !event.why_it_matters.toLowerCase().includes("rate limit") &&
+          !event.why_it_matters.toLowerCase().includes("analysis unavailable")
           ? event.why_it_matters
           : "Preliminary observation synthesized against competitor profile under active monitoring.",
       factSummary: event.event_summary || event.title,
       whyItMatters:
         event.why_it_matters &&
-        !event.why_it_matters.toLowerCase().includes("rate limit") &&
-        !event.why_it_matters.toLowerCase().includes("analysis unavailable")
+          !event.why_it_matters.toLowerCase().includes("rate limit") &&
+          !event.why_it_matters.toLowerCase().includes("analysis unavailable")
           ? event.why_it_matters
           : event.event_summary ||
-            `Real-world consolidated event for ${event.company_name} clustered across ${sourcesList.join(", ")}.`,
+          `Real-world consolidated event for ${event.company_name} clustered across ${sourcesList.join(", ")}.`,
       implication:
         event.why_it_matters &&
-        !event.why_it_matters.toLowerCase().includes("rate limit") &&
-        !event.why_it_matters.toLowerCase().includes("analysis unavailable")
+          !event.why_it_matters.toLowerCase().includes("rate limit") &&
+          !event.why_it_matters.toLowerCase().includes("analysis unavailable")
           ? `May signal shifts in competitive velocity or feature parity for ${event.company_name}. Continue monitoring related channels.`
           : undefined,
       records: sourcesList.map((src, i) => ({
@@ -165,7 +165,7 @@ export default function EventDetailPage() {
   );
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full space-y-6">
+    <div className="w-full space-y-6 pb-12">
       {/* 1. Breadcrumb Bar */}
       <div className="flex items-center justify-between gap-4 pb-4 border-b border-white/[0.08]">
         <Link

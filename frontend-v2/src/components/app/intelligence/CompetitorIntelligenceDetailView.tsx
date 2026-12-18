@@ -497,12 +497,12 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
   const exposedProducts = (data.exposed_target_products || []).filter(Boolean);
   const hasDeepAnalysis = Boolean(
     data.has_deep_analysis ??
-      (Boolean(data.why_it_matters?.strategic_matrix) &&
-        (data.who_is_affected?.departments?.length ?? 0) > 0)
+    (Boolean(data.why_it_matters?.strategic_matrix) &&
+      (data.who_is_affected?.departments?.length ?? 0) > 0)
   );
 
   return (
-    <div className="space-y-3.5 pb-6 max-w-[1440px] mx-auto text-[#18181b]">
+    <div className="space-y-3.5 pb-6 w-full text-[#18181b]">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-20 right-8 z-50 bg-[#181829] text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 border border-purple-500/40 animate-in fade-in slide-in-from-top-4 duration-200">
@@ -597,11 +597,10 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
                 <button
                   key={idx}
                   onClick={() => setSelectedProductTag(selectedProductTag === prod ? null : prod)}
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                    selectedProductTag === prod
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${selectedProductTag === prod
                       ? "bg-purple-600 text-white shadow-xs"
                       : "bg-purple-50 hover:bg-purple-100 text-purple-900 border border-purple-200/80"
-                  }`}
+                    }`}
                 >
                   <Box className="w-3 h-3 text-purple-600 shrink-0" />
                   <span>{prod}</span>
@@ -655,10 +654,10 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               </h3>
               {data.what_happened.paragraph &&
                 data.what_happened.paragraph.trim().toLowerCase() !== data.what_happened.headline.trim().toLowerCase() && (
-                <p className="text-xs text-zinc-600 leading-relaxed">
-                  {data.what_happened.paragraph}
-                </p>
-              )}
+                  <p className="text-xs text-zinc-600 leading-relaxed">
+                    {data.what_happened.paragraph}
+                  </p>
+                )}
             </div>
 
             {/* Compact Impact Summary when available without full 6-dim matrix */}
@@ -713,178 +712,177 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
 
           {/* 2. Why It Matters (only rendered when deep analysis exists) */}
           {hasDeepAnalysis && (
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-6 h-6 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs">
-                  2
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
+              <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-6 h-6 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs">
+                    2
+                  </div>
+                  <div>
+                    <h2 className="text-sm font-bold text-zinc-900 leading-tight">Why It Matters</h2>
+                    <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
+                      Independent Dyadic Assessment
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-sm font-bold text-zinc-900 leading-tight">Why It Matters</h2>
-                  <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider">
-                    Independent Dyadic Assessment
-                  </p>
+                <button
+                  onClick={() => setAnalysisModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#6e57dc] hover:text-[#5842be] transition-colors cursor-pointer"
+                >
+                  View Deep Analysis
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Key Impact Callout Highlight Pill */}
+              {(data.why_it_matters.callout_impact || data.why_it_matters.key_impact) && (
+                <div className="p-3.5 rounded-xl bg-gradient-to-r from-rose-50/90 to-amber-50/60 border border-rose-200/80 flex items-start gap-3">
+                  <div className="space-y-0.5 flex-1">
+                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-800">
+                      Key Strategic Callout
+                    </div>
+                    <p className="text-xs text-rose-950 font-semibold leading-relaxed">
+                      {data.why_it_matters.callout_impact || data.why_it_matters.key_impact}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* In-depth Strategic Assessment Narrative */}
+              {data.why_it_matters.deep_assessment && (
+                <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 text-xs text-zinc-700 leading-relaxed">
+                  {data.why_it_matters.deep_assessment}
+                </div>
+              )}
+
+              {/* Structured 6-Question Strategic Matrix Grid */}
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-600">
+                  <Layers className="w-3.5 h-3.5 text-purple-600" />
+                  <span>Structured 6-Question Strategic Matrix</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                  <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">1. Affected Products</div>
+                    <div className="text-xs font-bold text-zinc-900 mt-1">
+                      {data.why_it_matters.strategic_matrix?.affected_products || data.why_it_matters.strategic_lens.affected_products}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">2. Overlapping Segments</div>
+                    <div className="text-xs font-bold text-zinc-900 mt-1">
+                      {data.why_it_matters.strategic_matrix?.overlapping_segments || data.why_it_matters.strategic_lens.overlapping_segments}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">3. Competitor Advantage</div>
+                    <div className="text-xs font-bold text-zinc-900 mt-1">
+                      {data.why_it_matters.strategic_matrix?.competitor_advantage || data.why_it_matters.strategic_lens.competitor_advantage}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">4. Business Risk / Opp</div>
+                    <div className="text-xs font-bold text-zinc-900 mt-1">
+                      {data.why_it_matters.strategic_matrix?.business_risk || data.why_it_matters.strategic_lens.business_risk}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">5. Supporting Evidence</div>
+                    <div className="text-xs font-bold text-zinc-900 mt-1">
+                      {data.why_it_matters.strategic_matrix?.supporting_evidence || data.why_it_matters.strategic_lens.supporting_evidence}
+                    </div>
+                  </div>
+                  <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
+                    <div className="text-[10px] font-bold uppercase text-zinc-400">6. Uncertain Assumptions</div>
+                    <div className="text-xs font-bold text-zinc-900 mt-1">
+                      {data.why_it_matters.strategic_matrix?.uncertain_assumptions || data.why_it_matters.strategic_lens.uncertain_assumptions}
+                    </div>
+                  </div>
                 </div>
               </div>
-              <button
-                onClick={() => setAnalysisModalOpen(true)}
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#6e57dc] hover:text-[#5842be] transition-colors cursor-pointer"
-              >
-                View Deep Analysis
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
             </div>
-
-            {/* Key Impact Callout Highlight Pill */}
-            {(data.why_it_matters.callout_impact || data.why_it_matters.key_impact) && (
-              <div className="p-3.5 rounded-xl bg-gradient-to-r from-rose-50/90 to-amber-50/60 border border-rose-200/80 flex items-start gap-3">
-                <div className="space-y-0.5 flex-1">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-rose-800">
-                    Key Strategic Callout
-                  </div>
-                  <p className="text-xs text-rose-950 font-semibold leading-relaxed">
-                    {data.why_it_matters.callout_impact || data.why_it_matters.key_impact}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* In-depth Strategic Assessment Narrative */}
-            {data.why_it_matters.deep_assessment && (
-              <div className="p-3 rounded-xl bg-zinc-50 border border-zinc-200/70 text-xs text-zinc-700 leading-relaxed">
-                {data.why_it_matters.deep_assessment}
-              </div>
-            )}
-
-            {/* Structured 6-Question Strategic Matrix Grid */}
-            <div className="space-y-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-600">
-                <Layers className="w-3.5 h-3.5 text-purple-600" />
-                <span>Structured 6-Question Strategic Matrix</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
-                <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
-                  <div className="text-[10px] font-bold uppercase text-zinc-400">1. Affected Products</div>
-                  <div className="text-xs font-bold text-zinc-900 mt-1">
-                    {data.why_it_matters.strategic_matrix?.affected_products || data.why_it_matters.strategic_lens.affected_products}
-                  </div>
-                </div>
-                <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
-                  <div className="text-[10px] font-bold uppercase text-zinc-400">2. Overlapping Segments</div>
-                  <div className="text-xs font-bold text-zinc-900 mt-1">
-                    {data.why_it_matters.strategic_matrix?.overlapping_segments || data.why_it_matters.strategic_lens.overlapping_segments}
-                  </div>
-                </div>
-                <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
-                  <div className="text-[10px] font-bold uppercase text-zinc-400">3. Competitor Advantage</div>
-                  <div className="text-xs font-bold text-zinc-900 mt-1">
-                    {data.why_it_matters.strategic_matrix?.competitor_advantage || data.why_it_matters.strategic_lens.competitor_advantage}
-                  </div>
-                </div>
-                <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
-                  <div className="text-[10px] font-bold uppercase text-zinc-400">4. Business Risk / Opp</div>
-                  <div className="text-xs font-bold text-zinc-900 mt-1">
-                    {data.why_it_matters.strategic_matrix?.business_risk || data.why_it_matters.strategic_lens.business_risk}
-                  </div>
-                </div>
-                <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
-                  <div className="text-[10px] font-bold uppercase text-zinc-400">5. Supporting Evidence</div>
-                  <div className="text-xs font-bold text-zinc-900 mt-1">
-                    {data.why_it_matters.strategic_matrix?.supporting_evidence || data.why_it_matters.strategic_lens.supporting_evidence}
-                  </div>
-                </div>
-                <div className="p-3 bg-zinc-50/80 rounded-xl border border-zinc-150">
-                  <div className="text-[10px] font-bold uppercase text-zinc-400">6. Uncertain Assumptions</div>
-                  <div className="text-xs font-bold text-zinc-900 mt-1">
-                    {data.why_it_matters.strategic_matrix?.uncertain_assumptions || data.why_it_matters.strategic_lens.uncertain_assumptions}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
           )}
 
           {/* 3. Who Is Affected (only rendered when deep analysis departments exist) */}
           {hasDeepAnalysis && (data.who_is_affected?.departments?.length ?? 0) > 0 && (
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
-            <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
-                  3
-                </div>
-                <div>
-                  <h2 className="text-base font-bold text-zinc-900 leading-tight">Who Is Affected</h2>
-                  <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
-                    Contextual Department Routing
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {activeDepartmentFilter && (
-                  <button
-                    onClick={() => setActiveDepartmentFilter(null)}
-                    className="text-[11px] font-bold text-zinc-500 hover:text-zinc-800 underline"
-                  >
-                    Clear Filter
-                  </button>
-                )}
-                <button
-                  onClick={() => setDepartmentModalOpen("all")}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6e57dc] hover:text-[#5842be] transition-colors cursor-pointer"
-                >
-                  View All Departments
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* 4 Contextual Department Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {(data.who_is_affected?.departments || []).map((dept) => {
-                const icon =
-                  dept.department === "Engineering" ? (
-                    <Settings className="w-5 h-5 text-blue-600" />
-                  ) : dept.department === "Sales" ? (
-                    <BarChart3 className="w-5 h-5 text-purple-600" />
-                  ) : dept.department === "Leadership" ? (
-                    <Users className="w-5 h-5 text-indigo-600" />
-                  ) : (
-                    <Box className="w-5 h-5 text-emerald-600" />
-                  );
-
-                const isSelected = activeDepartmentFilter === dept.department;
-
-                return (
-                  <div
-                    key={dept.department}
-                    onClick={() => {
-                      // Set filter for Section 4 and open specific department modal
-                      setActiveDepartmentFilter(dept.department);
-                      setDepartmentModalOpen(dept.department);
-                    }}
-                    className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col items-center text-center space-y-2 group ${
-                      isSelected
-                        ? "bg-purple-50/90 border-purple-400 ring-2 ring-purple-300 shadow-sm"
-                        : "bg-[#f8f9fc] hover:bg-[#f1f3f9] border-zinc-200/60"
-                    }`}
-                  >
-                    <div className="p-2.5 rounded-xl bg-white shadow-xs group-hover:scale-110 transition-transform">
-                      {icon}
-                    </div>
-                    <div>
-                      <div className="text-xs font-extrabold text-zinc-900">{dept.department}</div>
-                      <div className="text-[10px] font-medium text-zinc-500 leading-tight mt-0.5 line-clamp-1">
-                        {dept.subtitle}
-                      </div>
-                    </div>
-                    <span className="text-[10px] font-bold text-purple-600 bg-white px-2 py-0.5 rounded-full border border-purple-100 shadow-2xs group-hover:bg-purple-600 group-hover:text-white transition-colors">
-                      Routing Details →
-                    </span>
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3.5">
+              <div className="flex items-center justify-between border-b border-zinc-100 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
+                    3
                   </div>
-                );
-              })}
+                  <div>
+                    <h2 className="text-base font-bold text-zinc-900 leading-tight">Who Is Affected</h2>
+                    <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                      Contextual Department Routing
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  {activeDepartmentFilter && (
+                    <button
+                      onClick={() => setActiveDepartmentFilter(null)}
+                      className="text-[11px] font-bold text-zinc-500 hover:text-zinc-800 underline"
+                    >
+                      Clear Filter
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setDepartmentModalOpen("all")}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6e57dc] hover:text-[#5842be] transition-colors cursor-pointer"
+                  >
+                    View All Departments
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* 4 Contextual Department Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {(data.who_is_affected?.departments || []).map((dept) => {
+                  const icon =
+                    dept.department === "Engineering" ? (
+                      <Settings className="w-5 h-5 text-blue-600" />
+                    ) : dept.department === "Sales" ? (
+                      <BarChart3 className="w-5 h-5 text-purple-600" />
+                    ) : dept.department === "Leadership" ? (
+                      <Users className="w-5 h-5 text-indigo-600" />
+                    ) : (
+                      <Box className="w-5 h-5 text-emerald-600" />
+                    );
+
+                  const isSelected = activeDepartmentFilter === dept.department;
+
+                  return (
+                    <div
+                      key={dept.department}
+                      onClick={() => {
+                        // Set filter for Section 4 and open specific department modal
+                        setActiveDepartmentFilter(dept.department);
+                        setDepartmentModalOpen(dept.department);
+                      }}
+                      className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col items-center text-center space-y-2 group ${isSelected
+                          ? "bg-purple-50/90 border-purple-400 ring-2 ring-purple-300 shadow-sm"
+                          : "bg-[#f8f9fc] hover:bg-[#f1f3f9] border-zinc-200/60"
+                        }`}
+                    >
+                      <div className="p-2.5 rounded-xl bg-white shadow-xs group-hover:scale-110 transition-transform">
+                        {icon}
+                      </div>
+                      <div>
+                        <div className="text-xs font-extrabold text-zinc-900">{dept.department}</div>
+                        <div className="text-[10px] font-medium text-zinc-500 leading-tight mt-0.5 line-clamp-1">
+                          {dept.subtitle}
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-bold text-purple-600 bg-white px-2 py-0.5 rounded-full border border-purple-100 shadow-2xs group-hover:bg-purple-600 group-hover:text-white transition-colors">
+                        Routing Details →
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
           )}
         </div>
 
@@ -939,262 +937,259 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
 
           {/* 4. What Should We Do (only when deep analysis actions exist) */}
           {hasDeepAnalysis && (data.what_should_we_do?.actions?.length ?? 0) > 0 && (
-          <div
-            id="section-playbook"
-            className="bg-[#181829] text-white rounded-2xl p-4 sm:p-5 shadow-lg space-y-3.5 border border-indigo-950"
-          >
-            <div className="flex items-center justify-between border-b border-indigo-900/60 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
-                  4
+            <div
+              id="section-playbook"
+              className="bg-[#181829] text-white rounded-2xl p-4 sm:p-5 shadow-lg space-y-3.5 border border-indigo-950"
+            >
+              <div className="flex items-center justify-between border-b border-indigo-900/60 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
+                    4
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-white leading-tight">What Should We Do</h2>
+                    <p className="text-[11px] font-semibold text-indigo-300 uppercase tracking-wider">
+                      Counter-Action Playbook & Execution
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-base font-bold text-white leading-tight">What Should We Do</h2>
-                  <p className="text-[11px] font-semibold text-indigo-300 uppercase tracking-wider">
-                    Counter-Action Playbook & Execution
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setPlaybookModalOpen(true)}
-                className="inline-flex items-center gap-1 text-xs font-bold text-indigo-300 hover:text-white transition-colors cursor-pointer"
-              >
-                View Full Matrix
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Playbook Numbered Executive Summary Line */}
-            {data.what_should_we_do.summary_playbook && (
-              <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-indigo-200 leading-relaxed font-medium">
-                <span className="font-bold text-amber-400 block mb-0.5">Strategic Sequence:</span>
-                {data.what_should_we_do.summary_playbook}
-              </div>
-            )}
-
-            {/* Active Department Filter Banner */}
-            {activeDepartmentFilter && (
-              <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-purple-900/50 border border-purple-500/40 text-xs text-purple-200">
-                <span>Filtering for: <strong>{activeDepartmentFilter}</strong></span>
                 <button
-                  onClick={() => setActiveDepartmentFilter(null)}
-                  className="text-[11px] underline text-purple-300 hover:text-white"
+                  onClick={() => setPlaybookModalOpen(true)}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-indigo-300 hover:text-white transition-colors cursor-pointer"
                 >
-                  Show All
+                  View Full Matrix
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            )}
 
-            {/* Action Cards with Dropdown Toggle and Clickable Next Step */}
-            <div className="space-y-4">
-              {(data.what_should_we_do?.actions || []).map((act) => {
-                const actionKey = act.id || `act_${act.number}`;
-                const currentStatus = actionStatuses[actionKey] || act.status || "In Progress";
-                const isDeptMatch = !activeDepartmentFilter || act.department.toLowerCase() === activeDepartmentFilter.toLowerCase();
-                const isExpanded = Boolean(expandedActions[act.number]);
+              {/* Playbook Numbered Executive Summary Line */}
+              {data.what_should_we_do.summary_playbook && (
+                <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs text-indigo-200 leading-relaxed font-medium">
+                  <span className="font-bold text-amber-400 block mb-0.5">Strategic Sequence:</span>
+                  {data.what_should_we_do.summary_playbook}
+                </div>
+              )}
 
-                return (
-                  <div
-                    key={act.number}
-                    className={`rounded-2xl border transition-all ${
-                      isDeptMatch
-                        ? "bg-white/5 hover:bg-white/8 border-white/15 ring-1 ring-white/10"
-                        : "opacity-45 bg-white/2 border-white/5"
-                    }`}
+              {/* Active Department Filter Banner */}
+              {activeDepartmentFilter && (
+                <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-purple-900/50 border border-purple-500/40 text-xs text-purple-200">
+                  <span>Filtering for: <strong>{activeDepartmentFilter}</strong></span>
+                  <button
+                    onClick={() => setActiveDepartmentFilter(null)}
+                    className="text-[11px] underline text-purple-300 hover:text-white"
                   >
-                    {/* Header Row: Dept + Priority + Timeframe + Dropdown Button */}
+                    Show All
+                  </button>
+                </div>
+              )}
+
+              {/* Action Cards with Dropdown Toggle and Clickable Next Step */}
+              <div className="space-y-4">
+                {(data.what_should_we_do?.actions || []).map((act) => {
+                  const actionKey = act.id || `act_${act.number}`;
+                  const currentStatus = actionStatuses[actionKey] || act.status || "In Progress";
+                  const isDeptMatch = !activeDepartmentFilter || act.department.toLowerCase() === activeDepartmentFilter.toLowerCase();
+                  const isExpanded = Boolean(expandedActions[act.number]);
+
+                  return (
                     <div
-                      onClick={() => toggleActionExpanded(act.number)}
-                      className="p-4 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none group/hdr"
+                      key={act.number}
+                      className={`rounded-2xl border transition-all ${isDeptMatch
+                          ? "bg-white/5 hover:bg-white/8 border-white/15 ring-1 ring-white/10"
+                          : "opacity-45 bg-white/2 border-white/5"
+                        }`}
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-full bg-indigo-500/30 text-indigo-300 flex items-center justify-center font-bold text-xs shrink-0 border border-indigo-400/30">
-                          {act.number}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-700/60 text-[10px] font-black uppercase tracking-wider">
-                          {act.department}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
-                          (act.priority || "").toLowerCase() === "critical"
-                            ? "bg-rose-950/80 text-rose-300 border-rose-700/60"
-                            : "bg-amber-950/80 text-amber-300 border-amber-700/60"
-                        }`}>
-                          {act.priority || "High"}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2.5">
-                        <span className="text-[11px] font-bold text-amber-400/90 flex items-center gap-1">
-                          <Clock className="w-3 h-3 text-amber-400" />
-                          {act.timeframe || `⏱ Within ${act.days}`}
-                        </span>
-
-                        {/* Dropdown toggle button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleActionExpanded(act.number);
-                          }}
-                          className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-indigo-200 hover:text-white transition-colors cursor-pointer flex items-center justify-center border border-white/15 ml-0.5"
-                          title={isExpanded ? "Collapse action detail" : "Expand action detail"}
-                          aria-label={isExpanded ? "Collapse action detail" : "Expand action detail"}
-                        >
-                          {isExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5 text-indigo-200" />
-                          ) : (
-                            <ChevronDown className="w-3.5 h-3.5 text-indigo-200" />
-                          )}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Collapsible Detail Section */}
-                    {isExpanded && (
-                      <div className="px-4 pb-4 pt-1 space-y-3 border-t border-white/10 animate-in fade-in duration-150">
-                        {/* Action Title */}
-                        <p className="text-xs sm:text-[13px] font-bold text-zinc-100 leading-snug">
-                          {act.title}
-                        </p>
-
-                        {/* Actionable Next Step - Interactive Clickable Line */}
-                        {act.next_step && (
-                          <div
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleNextStepClick(act);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                handleNextStepClick(act);
-                              }
-                            }}
-                            className="p-2.5 rounded-xl bg-black/40 hover:bg-black/70 border border-amber-500/35 hover:border-amber-400 text-xs text-indigo-200/90 leading-relaxed font-medium cursor-pointer transition-all flex items-center justify-between group/next shadow-2xs select-none active:scale-[0.99]"
-                            title="Click to execute tactical next step"
-                          >
-                            <span className="text-amber-300 group-hover/next:text-amber-200 font-bold block transition-colors">
-                              {act.next_step.startsWith("Next:") ? act.next_step : `Next: ${act.next_step}`}
-                            </span>
-                            <span className="shrink-0 ml-2 inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-300 bg-amber-500/15 group-hover/next:bg-amber-500/30 px-2.5 py-1 rounded-md border border-amber-500/30 transition-colors">
-                              <span>Execute</span>
-                              <ArrowRight className="w-2.5 h-2.5 group-hover/next:translate-x-0.5 transition-transform" />
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Interactive Workflow State Buttons */}
-                        <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {(["In Progress", "Accepted", "Completed", "Dismiss"] as const).map((statusOption) => {
-                              const isActive = currentStatus === statusOption;
-
-                              return (
-                                <button
-                                  key={statusOption}
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleActionStatusChange(actionKey, statusOption);
-                                  }}
-                                  className={`px-2.5 py-1 rounded-lg text-[10px] font-bold tracking-wide transition-all cursor-pointer flex items-center gap-1 ${
-                                    isActive
-                                      ? statusOption === "In Progress"
-                                        ? "bg-blue-600 text-white shadow-xs ring-1 ring-blue-400"
-                                        : statusOption === "Accepted"
-                                        ? "bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-400"
-                                        : statusOption === "Completed"
-                                        ? "bg-purple-600 text-white shadow-xs ring-1 ring-purple-400"
-                                        : "bg-zinc-700 text-zinc-200 ring-1 ring-zinc-500"
-                                      : "bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-zinc-200 border border-white/10"
-                                  }`}
-                                >
-                                  {isActive && <Check className="w-2.5 h-2.5" />}
-                                  <span>{statusOption}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <span className="text-[10px] text-zinc-400 uppercase font-semibold">
-                            State: <strong className="text-white">{currentStatus}</strong>
+                      {/* Header Row: Dept + Priority + Timeframe + Dropdown Button */}
+                      <div
+                        onClick={() => toggleActionExpanded(act.number)}
+                        className="p-4 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none group/hdr"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-indigo-500/30 text-indigo-300 flex items-center justify-center font-bold text-xs shrink-0 border border-indigo-400/30">
+                            {act.number}
+                          </span>
+                          <span className="px-2.5 py-0.5 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-700/60 text-[10px] font-black uppercase tracking-wider">
+                            {act.department}
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${(act.priority || "").toLowerCase() === "critical"
+                              ? "bg-rose-950/80 text-rose-300 border-rose-700/60"
+                              : "bg-amber-950/80 text-amber-300 border-amber-700/60"
+                            }`}>
+                            {act.priority || "High"}
                           </span>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
 
-            {/* Bottom Horizon & Priority Bar */}
-            <div className="pt-2 border-t border-indigo-900/60 flex items-center justify-between text-xs text-indigo-200">
-              <div className="flex items-center gap-1.5 font-bold text-amber-400">
-                <Zap className="w-3.5 h-3.5 fill-amber-400" />
-                <span>Priority: {data.what_should_we_do.priority}</span>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-[11px] font-bold text-amber-400/90 flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-amber-400" />
+                            {act.timeframe || `⏱ Within ${act.days}`}
+                          </span>
+
+                          {/* Dropdown toggle button */}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleActionExpanded(act.number);
+                            }}
+                            className="p-1 rounded-lg bg-white/10 hover:bg-white/20 text-indigo-200 hover:text-white transition-colors cursor-pointer flex items-center justify-center border border-white/15 ml-0.5"
+                            title={isExpanded ? "Collapse action detail" : "Expand action detail"}
+                            aria-label={isExpanded ? "Collapse action detail" : "Expand action detail"}
+                          >
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5 text-indigo-200" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 text-indigo-200" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Collapsible Detail Section */}
+                      {isExpanded && (
+                        <div className="px-4 pb-4 pt-1 space-y-3 border-t border-white/10 animate-in fade-in duration-150">
+                          {/* Action Title */}
+                          <p className="text-xs sm:text-[13px] font-bold text-zinc-100 leading-snug">
+                            {act.title}
+                          </p>
+
+                          {/* Actionable Next Step - Interactive Clickable Line */}
+                          {act.next_step && (
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleNextStepClick(act);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  handleNextStepClick(act);
+                                }
+                              }}
+                              className="p-2.5 rounded-xl bg-black/40 hover:bg-black/70 border border-amber-500/35 hover:border-amber-400 text-xs text-indigo-200/90 leading-relaxed font-medium cursor-pointer transition-all flex items-center justify-between group/next shadow-2xs select-none active:scale-[0.99]"
+                              title="Click to execute tactical next step"
+                            >
+                              <span className="text-amber-300 group-hover/next:text-amber-200 font-bold block transition-colors">
+                                {act.next_step.startsWith("Next:") ? act.next_step : `Next: ${act.next_step}`}
+                              </span>
+                              <span className="shrink-0 ml-2 inline-flex items-center gap-1 text-[10px] font-extrabold text-amber-300 bg-amber-500/15 group-hover/next:bg-amber-500/30 px-2.5 py-1 rounded-md border border-amber-500/30 transition-colors">
+                                <span>Execute</span>
+                                <ArrowRight className="w-2.5 h-2.5 group-hover/next:translate-x-0.5 transition-transform" />
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Interactive Workflow State Buttons */}
+                          <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {(["In Progress", "Accepted", "Completed", "Dismiss"] as const).map((statusOption) => {
+                                const isActive = currentStatus === statusOption;
+
+                                return (
+                                  <button
+                                    key={statusOption}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleActionStatusChange(actionKey, statusOption);
+                                    }}
+                                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold tracking-wide transition-all cursor-pointer flex items-center gap-1 ${isActive
+                                        ? statusOption === "In Progress"
+                                          ? "bg-blue-600 text-white shadow-xs ring-1 ring-blue-400"
+                                          : statusOption === "Accepted"
+                                            ? "bg-emerald-600 text-white shadow-xs ring-1 ring-emerald-400"
+                                            : statusOption === "Completed"
+                                              ? "bg-purple-600 text-white shadow-xs ring-1 ring-purple-400"
+                                              : "bg-zinc-700 text-zinc-200 ring-1 ring-zinc-500"
+                                        : "bg-white/5 hover:bg-white/10 text-zinc-400 hover:text-zinc-200 border border-white/10"
+                                      }`}
+                                  >
+                                    {isActive && <Check className="w-2.5 h-2.5" />}
+                                    <span>{statusOption}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <span className="text-[10px] text-zinc-400 uppercase font-semibold">
+                              State: <strong className="text-white">{currentStatus}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              <div className="flex items-center gap-1.5 font-medium text-zinc-400">
-                <Clock className="w-3.5 h-3.5" />
-                <span>Execution Horizon: {data.what_should_we_do.execution_horizon}</span>
+
+              {/* Bottom Horizon & Priority Bar */}
+              <div className="pt-2 border-t border-indigo-900/60 flex items-center justify-between text-xs text-indigo-200">
+                <div className="flex items-center gap-1.5 font-bold text-amber-400">
+                  <Zap className="w-3.5 h-3.5 fill-amber-400" />
+                  <span>Priority: {data.what_should_we_do.priority}</span>
+                </div>
+                <div className="flex items-center gap-1.5 font-medium text-zinc-400">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Execution Horizon: {data.what_should_we_do.execution_horizon}</span>
+                </div>
               </div>
             </div>
-          </div>
           )}
 
           {/* 5. Urgency & Time Horizon (only when deep analysis active) */}
           {hasDeepAnalysis && (
-          <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3">
-            <div className="flex items-center gap-3 border-b border-zinc-100 pb-3">
-              <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
-                5
+            <div className="bg-white rounded-2xl p-4 sm:p-5 border border-zinc-200/80 shadow-2xs space-y-3">
+              <div className="flex items-center gap-3 border-b border-zinc-100 pb-3">
+                <div className="w-7 h-7 rounded-full bg-[#6e57dc] text-white flex items-center justify-center font-black text-xs shadow-xs">
+                  5
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-zinc-900 leading-tight">Urgency & Time Horizon</h2>
+                </div>
               </div>
-              <div>
-                <h2 className="text-base font-bold text-zinc-900 leading-tight">Urgency & Time Horizon</h2>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                {/* Card 1: Time Horizon */}
+                <div className="p-3.5 rounded-2xl bg-zinc-50/80 border border-zinc-150 flex flex-col justify-between space-y-2">
+                  <div className="w-7 h-7 rounded-xl bg-rose-100 flex items-center justify-center text-rose-600">
+                    <Zap className="w-4 h-4 fill-rose-600" />
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Time Horizon</div>
+                    <div className="text-xs font-extrabold text-zinc-900 mt-0.5">
+                      {data.urgency_and_time_horizon?.time_horizon || "Tactical (<30d)"}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card 2: Priority Tier */}
+                <div className="p-3.5 rounded-2xl bg-zinc-50/80 border border-zinc-150 flex flex-col justify-between space-y-2">
+                  <div className="w-7 h-7 rounded-xl bg-rose-100 flex items-center justify-center text-rose-600">
+                    <AlertCircle className="w-4 h-4 text-rose-600" />
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Priority Tier</div>
+                    <div className="text-xs font-extrabold text-zinc-900 mt-0.5">
+                      {data.urgency_and_time_horizon?.priority_tier || data.urgency_badge || "High Urgency"}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Card 3: Cycle Review Due */}
+                <div className="p-3.5 rounded-2xl bg-zinc-50/80 border border-zinc-150 flex flex-col justify-between space-y-2">
+                  <div className="w-7 h-7 rounded-xl bg-purple-100 flex items-center justify-center text-purple-600">
+                    <Clock className="w-4 h-4 text-purple-600" />
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Cycle Review Due</div>
+                    <div className="text-xs font-extrabold text-zinc-900 mt-0.5">
+                      {data.urgency_and_time_horizon?.cycle_review_due || "Cycle Review Due"}
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
-
-            <div className="grid grid-cols-3 gap-2.5">
-              {/* Card 1: Time Horizon */}
-              <div className="p-3.5 rounded-2xl bg-zinc-50/80 border border-zinc-150 flex flex-col justify-between space-y-2">
-                <div className="w-7 h-7 rounded-xl bg-rose-100 flex items-center justify-center text-rose-600">
-                  <Zap className="w-4 h-4 fill-rose-600" />
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Time Horizon</div>
-                  <div className="text-xs font-extrabold text-zinc-900 mt-0.5">
-                    {data.urgency_and_time_horizon?.time_horizon || "Tactical (<30d)"}
-                  </div>
-                </div>
-              </div>
-
-              {/* Card 2: Priority Tier */}
-              <div className="p-3.5 rounded-2xl bg-zinc-50/80 border border-zinc-150 flex flex-col justify-between space-y-2">
-                <div className="w-7 h-7 rounded-xl bg-rose-100 flex items-center justify-center text-rose-600">
-                  <AlertCircle className="w-4 h-4 text-rose-600" />
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Priority Tier</div>
-                  <div className="text-xs font-extrabold text-zinc-900 mt-0.5">
-                    {data.urgency_and_time_horizon?.priority_tier || data.urgency_badge || "High Urgency"}
-                  </div>
-                </div>
-              </div>
-
-              {/* Card 3: Cycle Review Due */}
-              <div className="p-3.5 rounded-2xl bg-zinc-50/80 border border-zinc-150 flex flex-col justify-between space-y-2">
-                <div className="w-7 h-7 rounded-xl bg-purple-100 flex items-center justify-center text-purple-600">
-                  <Clock className="w-4 h-4 text-purple-600" />
-                </div>
-                <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Cycle Review Due</div>
-                  <div className="text-xs font-extrabold text-zinc-900 mt-0.5">
-                    {data.urgency_and_time_horizon?.cycle_review_due || "Cycle Review Due"}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
           )}
 
           {/* 5. Cross-Source Reality & Pipeline Impact */}
@@ -1210,8 +1205,8 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               arrAtRisk >= 1_000_000
                 ? `$${(arrAtRisk / 1_000_000).toFixed(1)}M`
                 : arrAtRisk >= 1_000
-                ? `$${Math.round(arrAtRisk / 1_000)}k`
-                : `$${Math.round(arrAtRisk)}`;
+                  ? `$${Math.round(arrAtRisk / 1_000)}k`
+                  : `$${Math.round(arrAtRisk)}`;
 
             return (
               <div className="app-card p-4 sm:p-5 space-y-4">
@@ -1276,37 +1271,36 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
                             onClick={() => setExpandedTriAspect(isOpen ? null : sig.aspect)}
                             className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-indigo-50/40 cursor-pointer"
                           >
-                              <div>
-                                <div className="text-xs font-bold text-[#0f172a]">{sig.aspect}</div>
-                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                                  {sig.sources_present.map((src) => {
-                                    const href =
-                                      src === "customer_reviews"
-                                        ? "/app/reviews"
-                                        : src === "crm"
+                            <div>
+                              <div className="text-xs font-bold text-[#0f172a]">{sig.aspect}</div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                {sig.sources_present.map((src) => {
+                                  const href =
+                                    src === "customer_reviews"
+                                      ? "/app/reviews"
+                                      : src === "crm"
                                         ? "/app/crm"
                                         : "/app/signals";
-                                    return (
-                                      <Link
-                                        key={src}
-                                        href={href}
-                                        onClick={(e) => e.stopPropagation()}
-                                        className="text-[11px] text-[#5b4fe9] hover:underline font-medium"
-                                      >
-                                        {src}
-                                      </Link>
-                                    );
-                                  })}
-                                </div>
+                                  return (
+                                    <Link
+                                      key={src}
+                                      href={href}
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="text-[11px] text-[#5b4fe9] hover:underline font-medium"
+                                    >
+                                      {src}
+                                    </Link>
+                                  );
+                                })}
                               </div>
+                            </div>
                             <span
-                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                                sig.conviction === "High"
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${sig.conviction === "High"
                                   ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                   : sig.conviction === "Medium"
-                                  ? "bg-amber-50 text-amber-700 border border-amber-200"
-                                  : "bg-slate-100 text-slate-600"
-                              }`}
+                                    ? "bg-amber-50 text-amber-700 border border-amber-200"
+                                    : "bg-slate-100 text-slate-600"
+                                }`}
                             >
                               {sig.conviction}
                             </span>
@@ -1327,8 +1321,8 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
                                       q.source === "customer_reviews"
                                         ? "/app/reviews"
                                         : q.source === "crm"
-                                        ? "/app/crm"
-                                        : "/app/signals";
+                                          ? "/app/crm"
+                                          : "/app/signals";
                                     return (
                                       <div key={qi} className="text-[11px] text-[#0f172a] bg-white px-2.5 py-2 rounded-xl border border-indigo-50">
                                         <Link href={href} className="font-bold uppercase text-[#5b4fe9] hover:underline mr-1.5">
@@ -1696,11 +1690,10 @@ export function CompetitorIntelligenceDetailView({ detailId = "amazon" }: { deta
               <span className="px-3 py-1 rounded-full bg-indigo-950 text-indigo-300 border border-indigo-700/60 text-xs font-black uppercase tracking-wider">
                 {selectedNextStepAction.department}
               </span>
-              <span className={`px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider border ${
-                (selectedNextStepAction.priority || "").toLowerCase() === "critical"
+              <span className={`px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider border ${(selectedNextStepAction.priority || "").toLowerCase() === "critical"
                   ? "bg-rose-950/80 text-rose-300 border-rose-700/60"
                   : "bg-amber-950/80 text-amber-300 border-amber-700/60"
-              }`}>
+                }`}>
                 {selectedNextStepAction.priority || "High"} Priority
               </span>
               <span className="text-xs font-bold text-amber-400/90 ml-auto flex items-center gap-1">

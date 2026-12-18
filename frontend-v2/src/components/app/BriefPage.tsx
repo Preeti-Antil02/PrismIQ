@@ -255,10 +255,10 @@ export function BriefPage() {
     const avgScore =
       activeComps > 0
         ? Math.round(
-            companySummaries
-              .filter((c) => c.companyName !== "General")
-              .reduce((acc, c) => acc + c.threatScore, 0) / activeComps
-          )
+          companySummaries
+            .filter((c) => c.companyName !== "General")
+            .reduce((acc, c) => acc + c.threatScore, 0) / activeComps
+        )
         : 0;
 
     return { totalMust, totalShould, activeComps, themesCount, avgScore };
@@ -305,7 +305,7 @@ export function BriefPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8 pb-20">
+    <div className="w-full space-y-8 pb-20">
       <FloatingPipelineIndicator
         pipeline={pipeline}
         justCompleted={pipelineJustCompleted}
@@ -328,10 +328,10 @@ export function BriefPage() {
               <Calendar className="w-3.5 h-3.5 text-[#9ca3af]" />
               {selectedBrief.date
                 ? new Date(selectedBrief.date).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    year: "numeric",
-                  })
+                  month: "short",
+                  day: "numeric",
+                  year: "numeric",
+                })
                 : "Recent"}
             </span>
             <span>•</span>
@@ -455,7 +455,7 @@ export function BriefPage() {
           <p className="text-sm sm:text-[15px] text-[#1f2937] leading-relaxed font-medium">
             {impactfulSummary?.headlineNarrative ||
               (parsed?.executiveSummary &&
-              !parsed.executiveSummary.toLowerCase().includes("monitoring scope:")
+                !parsed.executiveSummary.toLowerCase().includes("monitoring scope:")
                 ? parsed.executiveSummary
                 : `Monitored intelligence indicates critical competitor movements across platform development and market positioning. Leadership should track these developments to preserve competitive differentiation.`)}
           </p>
@@ -478,15 +478,14 @@ export function BriefPage() {
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className={`text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-full border ${
-                          item.badgeColor === "rose"
+                        className={`text-[10px] font-mono font-extrabold px-2 py-0.5 rounded-full border ${item.badgeColor === "rose"
                             ? "bg-rose-50 text-rose-700 border-rose-200"
                             : item.badgeColor === "amber"
-                            ? "bg-amber-50 text-amber-700 border-amber-200"
-                            : item.badgeColor === "blue"
-                            ? "bg-blue-50 text-blue-700 border-blue-200"
-                            : "bg-purple-50 text-purple-700 border-purple-200"
-                        }`}
+                              ? "bg-amber-50 text-amber-700 border-amber-200"
+                              : item.badgeColor === "blue"
+                                ? "bg-blue-50 text-blue-700 border-blue-200"
+                                : "bg-purple-50 text-purple-700 border-purple-200"
+                          }`}
                       >
                         {item.vector}
                       </span>
@@ -542,11 +541,10 @@ export function BriefPage() {
           <div className="flex items-center p-1 rounded-xl bg-zinc-100/80 border border-zinc-200/60 w-fit">
             <button
               onClick={() => setViewMode("companies")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                viewMode === "companies"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${viewMode === "companies"
                   ? "bg-white text-[#17171b] shadow-xs"
                   : "text-[#70717a] hover:text-[#17171b]"
-              }`}
+                }`}
             >
               <Building2 className="w-3.5 h-3.5 text-[#6e57dc]" />
               By Company Sections
@@ -554,11 +552,10 @@ export function BriefPage() {
 
             <button
               onClick={() => setViewMode("priority")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                viewMode === "priority"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${viewMode === "priority"
                   ? "bg-white text-[#17171b] shadow-xs"
                   : "text-[#70717a] hover:text-[#17171b]"
-              }`}
+                }`}
             >
               <Zap className="w-3.5 h-3.5 text-amber-500" />
               Strategic Priority
@@ -566,11 +563,10 @@ export function BriefPage() {
 
             <button
               onClick={() => setViewMode("themes")}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                viewMode === "themes"
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${viewMode === "themes"
                   ? "bg-white text-[#17171b] shadow-xs"
                   : "text-[#70717a] hover:text-[#17171b]"
-              }`}
+                }`}
             >
               <Layers className="w-3.5 h-3.5 text-blue-500" />
               Strategic Themes ({parsed?.rollupRows.length || 0})
@@ -609,11 +605,10 @@ export function BriefPage() {
 
           <button
             onClick={() => setSelectedCompanyFilter("ALL")}
-            className={`px-3 py-1 rounded-xl font-bold transition-all shrink-0 ${
-              selectedCompanyFilter === "ALL"
+            className={`px-3 py-1 rounded-xl font-bold transition-all shrink-0 ${selectedCompanyFilter === "ALL"
                 ? "bg-[#17171b] text-white shadow-xs"
                 : "bg-white border border-[rgba(20,20,30,0.08)] text-[#595a63] hover:bg-zinc-50"
-            }`}
+              }`}
           >
             All Companies ({companySummaries.reduce((acc, c) => acc + c.totalCount, 0)})
           </button>
@@ -622,19 +617,17 @@ export function BriefPage() {
             <button
               key={c.companyName}
               onClick={() => setSelectedCompanyFilter(c.companyName)}
-              className={`px-3 py-1 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${
-                selectedCompanyFilter.toLowerCase() === c.companyName.toLowerCase()
+              className={`px-3 py-1 rounded-xl font-bold transition-all shrink-0 flex items-center gap-1.5 ${selectedCompanyFilter.toLowerCase() === c.companyName.toLowerCase()
                   ? "bg-[#6e57dc] text-white shadow-xs"
                   : "bg-white border border-[rgba(20,20,30,0.08)] text-[#595a63] hover:bg-zinc-50"
-              }`}
+                }`}
             >
               <span>{c.companyName}</span>
               <span
-                className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                  selectedCompanyFilter.toLowerCase() === c.companyName.toLowerCase()
+                className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${selectedCompanyFilter.toLowerCase() === c.companyName.toLowerCase()
                     ? "bg-white/20 text-white"
                     : "bg-zinc-100 text-[#70717a]"
-                }`}
+                  }`}
               >
                 {c.totalCount}
               </span>
@@ -666,11 +659,10 @@ export function BriefPage() {
                   <button
                     key={c.companyName}
                     onClick={() => setSelectedCompanyFilter(isSelected ? "ALL" : c.companyName)}
-                    className={`p-3.5 rounded-xl text-left border transition-all ${
-                      isSelected
+                    className={`p-3.5 rounded-xl text-left border transition-all ${isSelected
                         ? "bg-purple-50/70 border-[#6e57dc] shadow-sm ring-1 ring-[#6e57dc]"
                         : "bg-white border-[rgba(20,20,30,0.08)] hover:border-zinc-300 shadow-xs hover:shadow-sm"
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between gap-1 mb-2">
                       <PrismCompanyBadge name={c.companyName} isTarget={isTarget} size="sm" />
@@ -1197,7 +1189,7 @@ export function BriefPage() {
                       <td className="whitespace-nowrap text-xs font-bold text-[#6e57dc]">
                         {row.eventsCount}
                       </td>
-                      <td className="text-xs text-[#374151] leading-relaxed max-w-sm">
+                      <td className="text-xs text-[#374151] leading-relaxed">
                         {row.patternDetected}
                       </td>
                     </tr>

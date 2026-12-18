@@ -398,22 +398,24 @@ html:has(.prismiq-app-root) {
   box-shadow: 0 2px 8px rgba(20, 20, 30, 0.15);
 }
 
-.app-search-input {
-  width: 100%;
-  max-width: 320px;
-  padding: 8px 14px 8px 36px;
-  border: 1px solid var(--app-line);
-  border-radius: 12px;
-  background: #ffffff;
-  color: var(--app-ink);
-  font-size: 13px;
-  transition: border-color 0.2s, box-shadow 0.2s;
-  outline: none;
-}
+@layer components {
+  .app-search-input {
+    width: 100%;
+    max-width: 320px;
+    padding: 8px 14px 8px 36px;
+    border: 1px solid var(--app-line);
+    border-radius: 12px;
+    background: #ffffff;
+    color: var(--app-ink);
+    font-size: 13px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    outline: none;
+  }
 
-.app-search-input:focus {
-  border-color: var(--app-indigo);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+  .app-search-input:focus {
+    border-color: var(--app-indigo);
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+  }
 }
 
 /* ============================================================

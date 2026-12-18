@@ -270,276 +270,273 @@ export default function CompetitorProfilePage() {
   };
 
   return (
-    <div className="space-y-8">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-        {/* Back Navigation */}
-        <div className="flex items-center gap-4">
-          <Link
-            href="/app/competitors"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            All Competitors
-          </Link>
-        </div>
+    <div className="w-full space-y-8 pb-12">
+      {/* Back Navigation */}
+      <div className="flex items-center gap-4">
+        <Link
+          href="/app/competitors"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900 transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          All Competitors
+        </Link>
+      </div>
 
-        {/* Loading / Error / Not Found */}
-        {loading && (
-          <LoadingState layout="detail" count={4} />
-        )}
+      {/* Loading / Error / Not Found */}
+      {loading && (
+        <LoadingState layout="detail" count={4} />
+      )}
 
-        {!loading && error && (
-          <ErrorState message={error} onRetry={loadData} />
-        )}
+      {!loading && error && (
+        <ErrorState message={error} onRetry={loadData} />
+      )}
 
-        {!loading && !error && !summary && (
-          <EmptyState
-            title="Competitor not found"
-            description={`"${companyId}" is not in your tracked competitor list.`}
-          />
-        )}
+      {!loading && !error && !summary && (
+        <EmptyState
+          title="Competitor not found"
+          description={`"${companyId}" is not in your tracked competitor list.`}
+        />
+      )}
 
-        {/* Profile Content */}
-        {!loading && !error && summary && (
-          <>
-            {/* Profile Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
-              <div className="flex items-center gap-4">
-                <div className={cn(
-                  "flex items-center justify-center h-12 w-12 rounded-xl text-lg font-bold",
-                  summary.is_target
-                    ? "bg-blue-100 text-blue-700 border border-blue-200"
-                    : "bg-slate-100 text-slate-700 border border-slate-200"
-                )}>
-                  {summary.company_name.charAt(0)}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                      {summary.company_name}
-                    </h1>
-                    {summary.is_target && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                        <Crown className="h-3 w-3" />
-                        Your Company
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-4 mt-1 text-[11px] text-slate-500">
-                    <span className="flex items-center gap-1">
-                      <Radio className="h-3 w-3" />
-                      {summary.total_signals} signals detected
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <CalendarDays className="h-3 w-3" />
-                      {summary.total_events} consolidated events
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Layers className="h-3 w-3" />
-                      {summary.findings_count} strategic findings
-                    </span>
-                  </div>
-                </div>
+      {/* Profile Content */}
+      {!loading && !error && summary && (
+        <>
+          {/* Profile Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-5">
+            <div className="flex items-center gap-4">
+              <div className={cn(
+                "flex items-center justify-center h-12 w-12 rounded-xl text-lg font-bold",
+                summary.is_target
+                  ? "bg-blue-100 text-blue-700 border border-blue-200"
+                  : "bg-slate-100 text-slate-700 border border-slate-200"
+              )}>
+                {summary.company_name.charAt(0)}
               </div>
-              <div className="flex items-center gap-2">
-                <Link
-                  href={`/app/overview?tab=battlecards&competitor=${encodeURIComponent(summary.company_name)}`}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold hover:bg-amber-100 transition-colors shadow-2xs shrink-0"
-                >
-                  <Shield className="h-3.5 w-3.5 text-amber-600" />
-                  <span>Open Battlecard</span>
-                </Link>
-                <Link
-                  href={`/app/compare?companies=${encodeURIComponent(summary.company_name)}`}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors shadow-sm shrink-0"
-                >
-                  <Scale className="h-3.5 w-3.5" />
-                  Compare
-                </Link>
-              </div>
-            </div>
-
-            {/* Signal Volume + Source Breakdown */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {/* Signal Volume Card */}
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
-                  <Activity className="h-3.5 w-3.5" />
-                  Signal Activity
-                </div>
-                <div className="text-3xl font-bold text-slate-900">{summary.total_signals}</div>
-                <p className="text-[11px] text-slate-500 mt-1">total signals this monitoring period</p>
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {Object.entries(summary.signals_by_source)
-                    .sort((a, b) => b[1] - a[1])
-                    .map(([source, count]) => (
-                      <SignalSourceBadge key={source} source={source} count={count} />
-                    ))}
-                  {Object.keys(summary.signals_by_source).length === 0 && (
-                    <p className="text-[11px] text-slate-400 italic">No signals detected</p>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                    {summary.company_name}
+                  </h1>
+                  {summary.is_target && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                      <Crown className="h-3 w-3" />
+                      Your Company
+                    </span>
                   )}
                 </div>
-              </div>
-
-              {/* Tier Breakdown Card */}
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-3">
-                  Event Severity
-                </div>
-                <div className="space-y-2">
-                  {["Must-Know", "Should-Know", "Nice-to-Know"].map((tier) => {
-                    const count = summary.events_by_tier[tier] || 0;
-                    return (
-                      <div key={tier} className="flex items-center justify-between">
-                        <TierBadge tier={tier as any} />
-                        <span className="text-sm font-bold text-slate-900">{count}</span>
-                      </div>
-                    );
-                  })}
+                <div className="flex items-center gap-4 mt-1 text-[11px] text-slate-500">
+                  <span className="flex items-center gap-1">
+                    <Radio className="h-3 w-3" />
+                    {summary.total_signals} signals detected
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <CalendarDays className="h-3 w-3" />
+                    {summary.total_events} consolidated events
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Layers className="h-3 w-3" />
+                    {summary.findings_count} strategic findings
+                  </span>
                 </div>
               </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                href={`/app/overview?tab=battlecards&competitor=${encodeURIComponent(summary.company_name)}`}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold hover:bg-amber-100 transition-colors shadow-2xs shrink-0"
+              >
+                <Shield className="h-3.5 w-3.5 text-amber-600" />
+                <span>Open Battlecard</span>
+              </Link>
+              <Link
+                href={`/app/compare?companies=${encodeURIComponent(summary.company_name)}`}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors shadow-sm shrink-0"
+              >
+                <Scale className="h-3.5 w-3.5" />
+                Compare
+              </Link>
+            </div>
+          </div>
 
-              {/* Radar Connections Card */}
-              <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
-                  <Radar className="h-3.5 w-3.5" />
-                  Research Radar
-                </div>
-                {radarConnections.length > 0 ? (
-                  <div className="space-y-2.5">
-                    {radarConnections.map((conn) => (
-                      <div key={conn.topic} className="space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <ClassifierBadge state={conn.status} />
-                          <span className="text-xs font-medium text-slate-800 truncate" title={conn.topic}>
-                            {conn.topic}
-                          </span>
-                        </div>
-                        {conn.evidence_count > 0 && (
-                          <p className="text-[10px] text-slate-500 pl-1">
-                            {conn.evidence_count} evidence {conn.evidence_count === 1 ? "signal" : "signals"}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-400 italic">
-                    No radar topics configured
-                  </p>
+          {/* Signal Volume + Source Breakdown */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {/* Signal Volume Card */}
+            <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
+                <Activity className="h-3.5 w-3.5" />
+                Signal Activity
+              </div>
+              <div className="text-3xl font-bold text-slate-900">{summary.total_signals}</div>
+              <p className="text-[11px] text-slate-500 mt-1">total signals this monitoring period</p>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {Object.entries(summary.signals_by_source)
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([source, count]) => (
+                    <SignalSourceBadge key={source} source={source} count={count} />
+                  ))}
+                {Object.keys(summary.signals_by_source).length === 0 && (
+                  <p className="text-[11px] text-slate-400 italic">No signals detected</p>
                 )}
               </div>
             </div>
 
-            {/* Category-Grouped Events */}
-            <div className="space-y-6">
-              <h2 className="text-lg font-bold text-slate-900">
-                Recent Movement by Category
-              </h2>
-              {CATEGORIES.map((cat) => {
-                const events = categorizedEvents[cat.label] || [];
-                const Icon = cat.icon;
-                return (
-                  <div key={cat.label} className="rounded-lg border border-slate-200 bg-white shadow-sm overflow-hidden">
-                    {/* Category Header */}
-                    <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <Icon className="h-4 w-4 text-slate-600" />
-                        <div>
-                          <h3 className="text-sm font-bold text-slate-900">{cat.label}</h3>
-                          <p className="text-[10px] text-slate-500">{cat.description}</p>
-                        </div>
-                      </div>
-                      <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                        {events.length} {events.length === 1 ? "event" : "events"}
-                      </span>
+            {/* Tier Breakdown Card */}
+            <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-3">
+                Event Severity
+              </div>
+              <div className="space-y-2">
+                {["Must-Know", "Should-Know", "Nice-to-Know"].map((tier) => {
+                  const count = summary.events_by_tier[tier] || 0;
+                  return (
+                    <div key={tier} className="flex items-center justify-between">
+                      <TierBadge tier={tier as any} />
+                      <span className="text-sm font-bold text-slate-900">{count}</span>
                     </div>
+                  );
+                })}
+              </div>
+            </div>
 
-                    {/* Events List */}
-                    {events.length === 0 ? (
-                      <div className="px-5 py-6 text-center">
-                        <AlertCircle className="h-5 w-5 text-slate-300 mx-auto mb-1.5" />
-                        <p className="text-xs text-slate-400">
-                          No new activity this period
-                        </p>
+            {/* Radar Connections Card */}
+            <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-1.5">
+                <Radar className="h-3.5 w-3.5" />
+                Research Radar
+              </div>
+              {radarConnections.length > 0 ? (
+                <div className="space-y-2.5">
+                  {radarConnections.map((conn) => (
+                    <div key={conn.topic} className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <ClassifierBadge state={conn.status} />
+                        <span className="text-xs font-medium text-slate-800 truncate" title={conn.topic}>
+                          {conn.topic}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="divide-y divide-slate-100">
-                        {events.slice(0, 8).map((event) => {
-                          const finding = findingsByEventId[event.event_id];
-                          return (
-                            <div
-                              key={event.event_id}
-                              className="px-5 py-3 hover:bg-slate-50/50 transition-colors"
-                            >
-                              <div className="flex items-start gap-3">
-                                <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
-                                  <TierBadge tier={event.tier as any} />
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-start justify-between gap-2">
-                                    <p className="text-xs font-medium text-slate-800 line-clamp-2">
-                                      {event.title}
-                                    </p>
-                                    <div className="flex items-center gap-2 shrink-0">
-                                      {event.url && (
-                                        <a
-                                          href={event.url}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="text-slate-400 hover:text-blue-600 transition-colors"
-                                          onClick={(e) => e.stopPropagation()}
-                                        >
-                                          <ExternalLink className="h-3.5 w-3.5" />
-                                        </a>
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => openEvidenceDrawer(event)}
-                                        className="text-[10px] font-medium text-blue-600 hover:text-blue-800 hover:underline whitespace-nowrap cursor-pointer"
+                      {conn.evidence_count > 0 && (
+                        <p className="text-[10px] text-slate-500 pl-1">
+                          {conn.evidence_count} evidence {conn.evidence_count === 1 ? "signal" : "signals"}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400 italic">
+                  No radar topics configured
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Category-Grouped Events */}
+          <div className="space-y-6">
+            <h2 className="text-lg font-bold text-slate-900">
+              Recent Movement by Category
+            </h2>
+            {CATEGORIES.map((cat) => {
+              const events = categorizedEvents[cat.label] || [];
+              const Icon = cat.icon;
+              return (
+                <div key={cat.label} className="rounded-lg border border-slate-200 bg-white shadow-sm overflow-hidden">
+                  {/* Category Header */}
+                  <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <Icon className="h-4 w-4 text-slate-600" />
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">{cat.label}</h3>
+                        <p className="text-[10px] text-slate-500">{cat.description}</p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-semibold text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                      {events.length} {events.length === 1 ? "event" : "events"}
+                    </span>
+                  </div>
+
+                  {/* Events List */}
+                  {events.length === 0 ? (
+                    <div className="px-5 py-6 text-center">
+                      <AlertCircle className="h-5 w-5 text-slate-300 mx-auto mb-1.5" />
+                      <p className="text-xs text-slate-400">
+                        No new activity this period
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {events.slice(0, 8).map((event) => {
+                        const finding = findingsByEventId[event.event_id];
+                        return (
+                          <div
+                            key={event.event_id}
+                            className="px-5 py-3 hover:bg-slate-50/50 transition-colors"
+                          >
+                            <div className="flex items-start gap-3">
+                              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                                <TierBadge tier={event.tier as any} />
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="text-xs font-medium text-slate-800 line-clamp-2">
+                                    {event.title}
+                                  </p>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    {event.url && (
+                                      <a
+                                        href={event.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-slate-400 hover:text-blue-600 transition-colors"
+                                        onClick={(e) => e.stopPropagation()}
                                       >
-                                        Evidence →
-                                      </button>
-                                    </div>
-                                  </div>
-                                  {finding?.why_it_matters && (
-                                    <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
-                                      {finding.why_it_matters}
-                                    </p>
-                                  )}
-                                  <div className="flex items-center gap-2 mt-1.5">
-                                    <ConfidenceBadge
-                                      level={(event.fact_confidence || "Medium") as ConfidenceLevel}
-                                    />
-                                    <span className="text-[10px] text-slate-500">
-                                      {formatEvidenceCount(event.corroboration_count, 1)}
-                                    </span>
-                                    {event.published_at && (
-                                      <span className="text-[10px] text-slate-400">
-                                        {event.published_at}
-                                      </span>
+                                        <ExternalLink className="h-3.5 w-3.5" />
+                                      </a>
                                     )}
+                                    <button
+                                      type="button"
+                                      onClick={() => openEvidenceDrawer(event)}
+                                      className="text-[10px] font-medium text-blue-600 hover:text-blue-800 hover:underline whitespace-nowrap cursor-pointer"
+                                    >
+                                      Evidence →
+                                    </button>
                                   </div>
+                                </div>
+                                {finding?.why_it_matters && (
+                                  <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-relaxed">
+                                    {finding.why_it_matters}
+                                  </p>
+                                )}
+                                <div className="flex items-center gap-2 mt-1.5">
+                                  <ConfidenceBadge
+                                    level={(event.fact_confidence || "Medium") as ConfidenceLevel}
+                                  />
+                                  <span className="text-[10px] text-slate-500">
+                                    {formatEvidenceCount(event.corroboration_count, 1)}
+                                  </span>
+                                  {event.published_at && (
+                                    <span className="text-[10px] text-slate-400">
+                                      {event.published_at}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
-                          );
-                        })}
-                        {events.length > 8 && (
-                          <div className="px-5 py-2.5 text-center text-[11px] text-slate-500 bg-slate-50/50">
-                            +{events.length - 8} more events in this category
                           </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </div>
-
+                        );
+                      })}
+                      {events.length > 8 && (
+                        <div className="px-5 py-2.5 text-center text-[11px] text-slate-500 bg-slate-50/50">
+                          +{events.length - 8} more events in this category
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
       {/* Evidence Drawer */}
       <EvidenceDrawer
         data={drawerData}
