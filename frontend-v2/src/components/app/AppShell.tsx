@@ -20,13 +20,10 @@ import {
   Menu,
   X,
   Play,
-  CheckCircle2,
   Loader2,
-  ChevronDown,
   LogOut,
   Sparkles,
   ExternalLink,
-  Plus,
   MessageSquare,
   Target,
   AlertCircle,
@@ -207,7 +204,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => observer.disconnect();
   }, []);
 
-  const [workspaceMenuOpen, setWorkspaceMenuOpen] = React.useState(false);
   const [activeTenantId, setActiveTenantId] = React.useState<string>(DEFAULT_TENANT_ID);
   const [workspaceHydrated, setWorkspaceHydrated] = React.useState(false);
   const [customWorkspaces, setCustomWorkspaces] = React.useState<
@@ -395,7 +391,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           })
         );
         localStorage.setItem("prismiq_target_company", targetName);
-        setWorkspaceMenuOpen(false);
         const targetPath = pathname && pathname.startsWith("/app") ? pathname : "/app/overview";
         window.location.href = targetPath;
       }
@@ -406,7 +401,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // Start onboarding a brand new target company
   const startNewCompanyOnboarding = React.useCallback(() => {
     if (typeof window !== "undefined") {
-      setWorkspaceMenuOpen(false);
       const newTid = crypto.randomUUID();
       localStorage.setItem("prismiq_active_tenant_id", newTid);
       const token = createTenantToken(newTid);
@@ -527,81 +521,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     </span>
                   </div>
                 </Link>
-
-                <div className="hidden sm:block h-5 w-[1px] bg-[rgba(20,20,30,0.1)]" />
-
-                {/* Target Company Badge with Workspace Switcher */}
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setWorkspaceMenuOpen(!workspaceMenuOpen)}
-                    className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[rgba(20,20,30,0.08)] bg-zinc-50 hover:bg-zinc-100/80 transition-all text-left"
-                  >
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#9ca3af]">
-                      Target:
-                    </span>
-                    <span className="font-bold text-xs text-[#17171b]" suppressHydrationWarning>
-                      {targetCompany}
-                    </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#9ca3af]" />
-                  </button>
-
-                  {/* Workspace Dropdown */}
-                  {workspaceMenuOpen && (
-                    <>
-                      {/* Backdrop to close on click outside */}
-                      <div
-                        className="fixed inset-0 z-40"
-                        onClick={() => setWorkspaceMenuOpen(false)}
-                      />
-                      <div className="absolute left-0 mt-2 w-72 rounded-2xl bg-white border border-[rgba(20,20,30,0.09)] shadow-xl p-2 z-50 animate-in fade-in zoom-in-95 duration-150">
-                        <div className="px-3 py-2 border-b border-zinc-100">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-[#9ca3af]">
-                            Select Active Workspace
-                          </div>
-                          <div className="text-xs text-[#70717a]">
-                            Click company to open and load workspace
-                          </div>
-                        </div>
-                        <div className="py-1 space-y-1 max-h-64 overflow-y-auto">
-                          {allWorkspaces.map((ws) => (
-                            <button
-                              key={ws.tenant_id}
-                              onClick={() => switchWorkspace(ws.tenant_id)}
-                              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs transition-colors flex items-center justify-between cursor-pointer ${activeTenantId === ws.tenant_id
-                                ? "bg-purple-50 font-bold text-[#6e57dc] border border-purple-200/60"
-                                : "hover:bg-zinc-50 text-[#374151]"
-                                }`}
-                            >
-                              <div>
-                                <div className="font-bold text-sm text-[#17171b]">{ws.target}</div>
-                                <div className="text-[11px] text-[#9ca3af]">{ws.sector}</div>
-                              </div>
-                              {activeTenantId === ws.tenant_id && (
-                                <CheckCircle2 className="w-4 h-4 text-[#6e57dc]" />
-                              )}
-                            </button>
-                          ))}
-                        </div>
-
-                        {/* Action to Onboard a New Company */}
-                        <div className="pt-2 mt-1 border-t border-zinc-100">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setWorkspaceMenuOpen(false);
-                              startNewCompanyOnboarding();
-                            }}
-                            className="w-full text-left px-3 py-2 rounded-xl text-xs font-bold text-purple-700 bg-purple-50/80 hover:bg-purple-100 transition-colors flex items-center gap-2 cursor-pointer"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Set Up Another Company</span>
-                          </button>
-                        </div>
-                      </div>
-                    </>
-                  )}
-                </div>
               </div>
 
               {/* Right Side Actions */}

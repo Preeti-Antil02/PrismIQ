@@ -3,16 +3,14 @@
 import * as React from "react";
 import Link from "next/link";
 import {
-  Check,
   LogOut,
   RefreshCw,
-  Plus,
   Play,
   Loader2,
   ArrowRight,
   Building2,
 } from "lucide-react";
-import { useWorkspace, AVAILABLE_WORKSPACES } from "./AppShell";
+import { useWorkspace } from "./AppShell";
 import { useAuth } from "@/lib/AuthContext";
 import { formatRelativeTime } from "@/lib/timeUtils";
 import {
@@ -32,9 +30,6 @@ export function SettingsPage() {
     tenantId,
     config: workspaceConfig,
     pipeline,
-    switchWorkspace,
-    allWorkspaces,
-    startNewCompanyOnboarding,
     triggerSweep,
     isSweeping,
     pipelineSyncVersion,
@@ -107,46 +102,7 @@ export function SettingsPage() {
               <span>Manage {trackedCount} Competitors</span>
               <ArrowRight className="w-3 h-3" />
             </Link>
-            <PrismButton
-              variant="light"
-              size="sm"
-              onClick={startNewCompanyOnboarding}
-              className="text-[#5b4fe9] hover:bg-indigo-50"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Set Up Another Company</span>
-            </PrismButton>
           </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          {(allWorkspaces || AVAILABLE_WORKSPACES).map((ws) => (
-            <button
-              key={ws.tenant_id}
-              type="button"
-              onClick={() => switchWorkspace(ws.tenant_id)}
-              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${tenantId === ws.tenant_id
-                  ? "bg-indigo-50/80 border-indigo-300 shadow-xs"
-                  : "bg-white border-[rgba(20,20,30,0.08)] hover:bg-zinc-50"
-                }`}
-            >
-              <div className="font-extrabold text-sm text-[#17171b] mb-0.5">
-                {ws.target}
-              </div>
-              <div className="text-[11px] text-[#70717a] line-clamp-1 mb-1.5">
-                {ws.sector || ws.name}
-              </div>
-              {tenantId === ws.tenant_id ? (
-                <span className="text-[10px] font-extrabold uppercase text-[#5b4fe9] flex items-center gap-1">
-                  <Check className="w-3 h-3" /> Active
-                </span>
-              ) : (
-                <span className="text-[10px] font-bold text-[#9ca3af]">
-                  Switch to {ws.target} →
-                </span>
-              )}
-            </button>
-          ))}
         </div>
       </PrismCard>
 
