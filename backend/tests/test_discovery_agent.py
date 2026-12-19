@@ -735,3 +735,81 @@ def test_groq_token_budget_sync_from_429():
     assert status["warning_threshold_crossed"] is True
 
 
+def test_prompts_include_value_chain_and_precision_guardrails():
+    """Ensure Guardrail 12 and precision-first recall are present in discovery prompts."""
+    sys_prompt, user_prompt = discovery_agent._build_prompts("Domyn AI", [{"title": "t", "url": "https://example.com", "text": "x"}])
+    assert "value-chain & buyer-layer integrity" in sys_prompt.lower()
+    assert "ecosystem partners" in sys_prompt.lower()
+    assert "relationship_type" in sys_prompt
+    assert "never pad the list" in sys_prompt.lower()
+    assert "do not pad the list" in user_prompt.lower()
+
+
+def test_verify_candidates_filters_partners_hyperscalers_and_unrelated(monkeypatch):
+    """Batched verification judge keeps direct/partial rivals and drops partners, mismatched hyperscalers, and unrelated tools."""
+    def fake_search(query, max_results=2):
+        if "DesignVerse" in query:
+            return [{"title": "DesignVerse", "snippet": "Engineering context layer for AI coding tools and UI design systems."}]
+        if "Hugging Face" in query:
+            return [{"title": "Hugging Face", "snippet": "Open-source model hub and dataset repository for ML developers."}]
+        return [{"title": query, "snippet": "Enterprise governed AI platform comparison."}]
+
+    monkeypatch.setattr(discovery_agent.search_provider, "search_web_structured", fake_search)
+
+    def fake_judge(system_prompt, user_prompt):
+        assert "Engineering context layer" in user_prompt
+        assert "Open-source model hub" in user_prompt
+        return {
+            "decisions": {
+                "IBM": {"classification": "direct_competitor", "keep": True, "tier": "core", "reason": "Direct sovereign/on-prem enterprise AI rival."},
+                "Microsoft": {"classification": "partial_overlap", "keep": True, "tier": "peripheral", "reason": "Broad enterprise suite overlap."},
+                "Google": {"classification": "hyperscaler_mismatch", "keep": False, "tier": "peripheral", "reason": "Public cloud hyperscaler."},
+                "Hugging Face": {"classification": "ecosystem_partner", "keep": False, "tier": "peripheral", "reason": "Open-source model hub partner."},
+                "DesignVerse": {"classification": "unrelated_vertical", "keep": False, "tier": "peripheral", "reason": "Developer UI/code context tool."},
+            }
+        }
+
+    candidates = [
+        {"name": "IBM", "website": "ibm.com", "category": "Enterprise AI", "rationale": "watsonx", "confidence": "High", "tier": "core"},
+        {"name": "Microsoft", "website": "microsoft.com", "category": "Enterprise AI", "rationale": "Copilot Studio", "confidence": "High", "tier": "core"},
+        {"name": "Google", "website": "google.com", "category": "Cloud AI", "rationale": "Vertex AI", "confidence": "High", "tier": "core"},
+        {"name": "Hugging Face", "website": "huggingface.co", "category": "Model Hub", "rationale": "Model repository", "confidence": "Medium", "tier": "core"},
+        {"name": "DesignVerse", "website": "designverse.ai", "category": "Dev Tools", "rationale": "AI context", "confidence": "Medium", "tier": "core"},
+    ]
+    profile = {
+        "summary": "Domyn builds sovereign, air-gapped enterprise AI operating systems for regulated industries.",
+        "segments": [{"name": "Sovereign Enterprise AI", "what_it_does": "On-prem governed AI agents", "target_customers": "Banking, defense, government"}],
+    }
+
+    verified = discovery_agent._verify_candidates_via_search(
+        "Domyn AI", candidates, profile=profile, call_groq_fn=fake_judge
+    )
+    names = [c["name"] for c in verified]
+    assert names == ["IBM", "Microsoft"]
+    assert verified[0]["tier"] == "core"
+    assert verified[0]["relationship_type"] == "direct_competitor"
+    assert verified[1]["tier"] == "peripheral"
+    assert verified[1]["relationship_type"] == "partial_overlap"
+
+
+def test_verify_candidates_fails_open_on_judge_error(monkeypatch):
+    """If the verification judge LLM fails, candidates are not wiped out."""
+    monkeypatch.setattr(
+        discovery_agent.search_provider,
+        "search_web_structured",
+        lambda q, max_results=2: [{"title": q, "snippet": "Product overview"}],
+    )
+
+    def broken_judge(system_prompt, user_prompt):
+        raise RuntimeError("LLM timeout")
+
+    candidates = [
+        {"name": "Palantir", "website": "palantir.com", "category": "Enterprise AI", "rationale": "AIP", "confidence": "High", "tier": "core"},
+    ]
+    verified = discovery_agent._verify_candidates_via_search(
+        "Domyn AI", candidates, profile=None, call_groq_fn=broken_judge
+    )
+    assert [c["name"] for c in verified] == ["Palantir"]
+
+
+

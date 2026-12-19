@@ -469,6 +469,9 @@ def _clean_heuristic_candidate(
     tier = str(raw.get("tier", "core")).strip().lower()
     if tier not in ("core", "peripheral"):
         tier = "core"
+    relationship_type = str(raw.get("relationship_type") or ("partial_overlap" if tier == "peripheral" else "direct_competitor")).strip().lower()
+    if relationship_type not in ("direct_competitor", "partial_overlap"):
+        relationship_type = "partial_overlap" if tier == "peripheral" else "direct_competitor"
     conf = _normalize_confidence(raw.get("confidence", "High"))
     rat = (raw.get("rationale") or raw.get("description") or f"Direct competitor in {cat}").strip()
     src = (raw.get("source") or "Live Web Search Evidence").strip()
@@ -505,6 +508,7 @@ def _clean_heuristic_candidate(
         "website": website or f"{_canonical_brand_key(name)}.com",
         "matched_segment": segment,
         "tier": tier,
+        "relationship_type": relationship_type,
         "confidence": conf,
         "rationale": rat,
         "source": src,
@@ -645,8 +649,8 @@ GUARDRAILS & STRICT REQUIREMENTS:
    - DO NOT include the target company itself, its own products, models, features, or owned subsidiaries—regardless of word order (e.g., if target is Microsoft, do NOT include Windows, Microsoft Windows, Microsoft Excel, Copilot by Microsoft, Azure, GitHub, or LinkedIn; if target is OpenAI, do NOT include ChatGPT, OpenAI Codex, or OpenAI o3; if target is Google, do NOT include Waze, YouTube, or Looker; if target is Meta, do NOT include Instagram or WhatsApp; if target is Vercel, do NOT include v0 by Vercel or Next.js; if target is Flipkart, do NOT include Shopsy or PhonePe).
 7. BALANCED MULTI-SEGMENT RECALL:
    - For multi-product companies, represent competitors across EACH major product division or business pillar.
-8. COMPREHENSIVE RECALL (6-10 DISTINCT COMPETITORS):
-   - Provide between 6 and 10 of the most direct, authentic operating competitors (never return just 1 or 2 candidates). For each identified product pillar or service line, provide the top 1-3 recognized market rivals.
+8. PRECISION-FIRST RECALL (4-8 DIRECT COMPETITORS):
+   - Provide 4 to 8 of the most direct, verifiable operating competitors. Quality and direct substitutability outweigh hitting a fixed count—never pad the list with tangentially related companies, infrastructure partners, or generic tech giants. For each identified product pillar or service line, provide the top 1-3 recognized direct rivals.
 9. COMMERCIAL PEERS & DIRECT MARKET RIVALS ONLY:
    - Identify direct commercial business competitors that rival the target in market share, revenue, or active commercial users.
    - For enterprise tech giants, prioritize primary commercial rivals (e.g. for Microsoft: AWS, Google Cloud, Apple, Oracle, Sony PlayStation, Salesforce, Meta).
@@ -657,6 +661,11 @@ GUARDRAILS & STRICT REQUIREMENTS:
 11. CLEAN CANONICAL NAMES & REAL ENTITIES ONLY:
    - Use ONLY the clean official company or brand name (e.g. "Neon", "PayPal", "Atlassian Jira"). NEVER append taglines, commentary, or parenthetical histories (no "Neon with honest tradeoffs", no "(formerly ...)").
    - Every candidate MUST be a real operating company or commercial product. NEVER output generic concepts, feature phrases, or article titles (e.g. "Large language model", "OpenTelemetry support", "developers' experience", "campaigns", "automations", "Linear actuator", "List of unicorn startup companies").
+12. VALUE-CHAIN & BUYER-LAYER INTEGRITY:
+   - ONLY include companies that a buyer would evaluate as a direct substitute for the target's core product.
+   - DO NOT include upstream infrastructure, model hubs, or ecosystem partners (e.g., Hugging Face, NVIDIA, LangChain, Weights & Biases) unless the target itself operates in that exact infrastructure category.
+   - DO NOT include public-cloud hyperscalers or foundation model labs (e.g., Google, AWS, OpenAI) solely because both companies use AI; include them ONLY if they offer a directly competing product at the target's specific deployment/buyer layer (and mark as "tier": "peripheral" and "relationship_type": "partial_overlap" if overlap is only partial).
+   - DO NOT include tools built for a completely different buyer persona or workflow layer (e.g., developer coding/UI context tools vs. enterprise operational governance platforms).
 
 OUTPUT CONTRACT:
 Return ONLY a valid JSON object with keys "profile" and "candidates":
@@ -679,6 +688,7 @@ Return ONLY a valid JSON object with keys "profile" and "candidates":
       "website": "Root corporate domain (e.g. paypal.com, adyen.com, aws.amazon.com, apple.com)",
       "matched_segment": "Target segment it competes with",
       "tier": "core" | "peripheral",
+      "relationship_type": "direct_competitor" | "partial_overlap",
       "confidence": "High" | "Medium",
       "rationale": "One crisp sentence explaining direct overlap.",
       "source": "Title or URL of source",
@@ -752,7 +762,7 @@ Retrieved Market Evidence:
 {chr(10).join(evidence_chunks)}
 \"\"\"
 
-Identify 6 to 10 of the top true operating competitors of {target_company}. You MUST provide direct, authentic operating rivals across EACH of the company's major product segments above (avoiding single-category bias). If retrieved snippets only show article titles or partial teasers, combine them with your authoritative market knowledge of {target_company}'s industry to return 6 to 10 distinct, real commercial competitors (never return 0 or 1 candidate for an active commercial product)."""
+Identify 4 to 8 of the top true operating competitors of {target_company}. You MUST prioritize direct, authentic operating rivals that serve the same buyer persona and product layer across {target_company}'s major product segments above (avoiding single-category bias). Do NOT pad the list with ecosystem partners, model hubs, infrastructure dependencies, or unrelated-layer tools just to reach a higher count."""
 
     return system_prompt, user_prompt
 
