@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import urllib.request
 import urllib.parse
 from bs4 import BeautifulSoup
@@ -1150,13 +1150,18 @@ def fetch_grounded_context(
 def _verify_candidates_via_search(
     target_company: str,
     candidates: List[Dict[str, Any]],
+    profile: Optional[Dict[str, Any]] = None,
+    call_groq_fn: Optional[Callable[[str, str], Any]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Search Re-check (User Suggestion):
-    Verifies candidates against live web search ("Target vs Competitor") in parallel
-    to guarantee validity and confirm high-confidence competitive overlap.
+    Search Re-check & Grounded Verification Judge:
+    Verifies candidates against live web search ("Target vs Competitor") in parallel,
+    then runs a batched LLM verification judge to filter out ecosystem partners,
+    mismatched hyperscalers, and unrelated-vertical tools while assigning tier &
+    relationship_type. Fails open if the verification judge errors.
     """
     clean_target = target_company.strip()
+    evidence_by_name: Dict[str, List[str]] = {}
 
     def _verify_single(cand: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         name = cand.get("name", "").strip()
@@ -1164,19 +1169,28 @@ def _verify_candidates_via_search(
             return None
 
         recheck_query = f"{clean_target} vs {name}"
+        snippets: List[str] = []
         try:
             recheck_results = search_provider.search_web_structured(recheck_query, max_results=2)
             if not recheck_results and (cand.get("is_directory_only") or cand.get("confidence") == "Low"):
                 return None
-            if recheck_results and cand.get("confidence") == "High":
-                cand["source"] = recheck_results[0].get("title", cand.get("source"))
-                cand["source_age"] = "recent"
+            if recheck_results:
+                for res in recheck_results:
+                    title = (res.get("title") or "").strip()
+                    snippet = (res.get("snippet") or "").strip()
+                    combined = f"{title}: {snippet}".strip(": ")
+                    if combined:
+                        snippets.append(combined)
+                if cand.get("confidence") == "High":
+                    cand["source"] = recheck_results[0].get("title", cand.get("source"))
+                    cand["source_age"] = "recent"
         except Exception:
             pass
 
+        evidence_by_name[name] = snippets
         return cand
 
-    verified_list = []
+    verified_list: List[Dict[str, Any]] = []
     if candidates:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as executor:
             results = list(executor.map(_verify_single, candidates))
@@ -1184,7 +1198,83 @@ def _verify_candidates_via_search(
                 if r is not None:
                     verified_list.append(r)
 
-    return verified_list
+    if not verified_list:
+        return verified_list
+
+    judge_fn = call_groq_fn or _call_groq_discovery
+    profile_summary = (profile or {}).get("summary") or ""
+    profile_segments = (profile or {}).get("segments") or []
+    seg_lines = [
+        f"- {s.get('name', '')}: {s.get('what_it_does', '')} (Customers: {s.get('target_customers', '')})"
+        for s in profile_segments
+        if isinstance(s, dict)
+    ]
+
+    candidate_blocks = []
+    for cand in verified_list:
+        cname = cand.get("name", "").strip()
+        snips = evidence_by_name.get(cname) or []
+        snip_text = " | ".join(snips) if snips else "No live search snippet available."
+        candidate_blocks.append(
+            f"- Name: {cname} | Website: {cand.get('website', '')} | Category: {cand.get('category', '')} "
+            f"| Rationale: {cand.get('rationale', '')} | Evidence: {snip_text}"
+        )
+
+    system_prompt = (
+        "You are a strict competitive intelligence verification judge. "
+        "Given a target company's product profile and candidate competitors with web search evidence, "
+        "classify each candidate into one of: 'direct_competitor', 'partial_overlap', "
+        "'hyperscaler_mismatch', 'ecosystem_partner', or 'unrelated_vertical'. "
+        "Keep ONLY 'direct_competitor' (tier='core') and 'partial_overlap' (tier='peripheral'). "
+        "Drop 'hyperscaler_mismatch', 'ecosystem_partner', and 'unrelated_vertical' (keep=false). "
+        "Return ONLY valid JSON: {\"decisions\": {\"<Name>\": {\"classification\": \"...\", \"keep\": true|false, \"tier\": \"core\"|\"peripheral\", \"reason\": \"...\"}}}."
+    )
+    user_prompt = (
+        f"Target Company: {clean_target}\n"
+        f"Target Summary: {profile_summary or 'N/A'}\n"
+        f"Target Segments:\n{chr(10).join(seg_lines) if seg_lines else '- N/A'}\n\n"
+        f"Candidates to Verify:\n{chr(10).join(candidate_blocks)}"
+    )
+
+    try:
+        judge_resp = judge_fn(system_prompt, user_prompt)
+    except Exception as e:
+        logger.warning(f"Verification judge failed open for '{clean_target}': {e}")
+        return verified_list
+
+    if not isinstance(judge_resp, dict) or not isinstance(judge_resp.get("decisions"), dict):
+        return verified_list
+
+    decisions = judge_resp["decisions"]
+    decisions_lower = {str(k).strip().lower(): v for k, v in decisions.items() if isinstance(v, dict)}
+
+    filtered: List[Dict[str, Any]] = []
+    for cand in verified_list:
+        cname = cand.get("name", "").strip()
+        decision = decisions.get(cname)
+        if not isinstance(decision, dict):
+            decision = decisions_lower.get(cname.lower())
+
+        if not isinstance(decision, dict):
+            filtered.append(cand)
+            continue
+
+        classification = str(decision.get("classification") or "").strip().lower()
+        keep = decision.get("keep")
+        if keep is False or (
+            keep is not True and classification in ("hyperscaler_mismatch", "ecosystem_partner", "unrelated_vertical")
+        ):
+            continue
+
+        tier = str(decision.get("tier") or "").strip().lower()
+        if tier in ("core", "peripheral"):
+            cand["tier"] = tier
+        if classification in ("direct_competitor", "partial_overlap"):
+            cand["relationship_type"] = classification
+
+        filtered.append(cand)
+
+    return filtered
 
 
 # ============================================================================
@@ -1495,7 +1585,7 @@ def run_with_meta(
 
     # 5. Search Re-Check & Verification (run on live calls, skip on unit test mocks)
     if sources is None and not llm_error and not storage.is_test_environment() and not os.getenv("FORCE_LIVE_DISCOVERY"):
-        final_candidates = _verify_candidates_via_search(clean_target, cleaned_candidates)
+        final_candidates = _verify_candidates_via_search(clean_target, cleaned_candidates, profile=resolved_profile)
     else:
         final_candidates = cleaned_candidates
 
