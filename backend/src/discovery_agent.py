@@ -639,6 +639,7 @@ GUARDRAILS & STRICT REQUIREMENTS:
    - State specific product lines, business models, or technical overlaps.
 2. GROUNDING & ZERO HALLUCINATION:
    - Ground candidates in retrieved sources and authoritative market knowledge.
+   - NEVER invent or guess company names or domain URLs (e.g., do not fabricate plausible-sounding domains). Only output real operating companies that appear in the retrieved sources or that you are certain exist with their exact real domain.
 3. NO CHERRY-PICKING OR DISTORTION:
    - Accurately represent competitive positioning across primary sectors.
 4. FRESHNESS & CONFIDENCE CALIBRATION:
@@ -1115,11 +1116,19 @@ def fetch_grounded_context(
     )
     is_pytest = bool(os.getenv("PYTEST_CURRENT_TEST"))
     if not collected or (not is_pytest and high_signal_count < 4):
-        queries = [
-            f"top competitors of {clean_name}",
-            f"{clean_name} competitors alternatives",
-            f"{clean_name} vs",
-        ]
+        meta_kw = (profile or {}).get("meta_keywords", "").strip()
+        if meta_kw:
+            queries = [
+                f"{clean_name} {meta_kw} competitors alternatives",
+                f"{meta_kw} platforms alternatives",
+                f'"{clean_name}" {meta_kw}',
+            ]
+        else:
+            queries = [
+                f"top competitors of {clean_name}",
+                f"{clean_name} competitors alternatives",
+                f"{clean_name} vs",
+            ]
         if description:
             queries.append(f"{description} competitors alternatives")
         if website:
@@ -1172,8 +1181,19 @@ def _verify_candidates_via_search(
         snippets: List[str] = []
         try:
             recheck_results = search_provider.search_web_structured(recheck_query, max_results=2)
-            if not recheck_results and (cand.get("is_directory_only") or cand.get("confidence") == "Low"):
+            website = (cand.get("website") or "").strip()
+            if not recheck_results and website:
+                # For emerging/niche targets, verify that the candidate + its claimed domain actually exist
+                domain_results = search_provider.search_web_structured(f'"{name}" {website}', max_results=2)
+                if not domain_results:
+                    domain_results = search_provider.search_web_structured(website, max_results=2)
+                if not domain_results:
+                    logger.info(f"Dropping unverified/hallucinated candidate '{name}' ({website}) — zero search results.")
+                    return None
+                recheck_results = domain_results
+            elif not recheck_results and (cand.get("is_directory_only") or cand.get("confidence") == "Low"):
                 return None
+
             if recheck_results:
                 for res in recheck_results:
                     title = (res.get("title") or "").strip()
@@ -1525,11 +1545,17 @@ def run_with_meta(
             c = _clean_heuristic_candidate(r, clean_target, sources=grounded_sources, target_domain=target_domain)
             if not c:
                 continue
-            if resolved_profile and resolved_profile.get("segments"):
+            if resolved_profile and (resolved_profile.get("segments") or resolved_profile.get("meta_keywords")):
                 cand_text = f"{c['name']} {c.get('category', '')} {c.get('rationale', '')}"
-                target_corpus = (resolved_profile.get("summary") or "") + " " + " ".join(
-                    f"{s.get('name', '')} {s.get('what_it_does', '')}"
-                    for s in resolved_profile.get("segments", [])
+                target_corpus = (
+                    (resolved_profile.get("summary") or "")
+                    + " "
+                    + (resolved_profile.get("meta_keywords") or "")
+                    + " "
+                    + " ".join(
+                        f"{s.get('name', '')} {s.get('what_it_does', '')}"
+                        for s in resolved_profile.get("segments", [])
+                    )
                 )
                 if _is_orthogonal_domain(cand_text, target_corpus):
                     continue
@@ -1589,6 +1615,18 @@ def run_with_meta(
     else:
         final_candidates = cleaned_candidates
 
+    # 5b. Gate candidate confidence when the company profile itself is low-confidence / unsegmented
+    profile_is_low_conf = bool(
+        resolved_profile
+        and resolved_profile.get("is_low_confidence")
+        and not resolved_profile.get("segments")
+    )
+    if profile_is_low_conf:
+        for cand in final_candidates:
+            if cand.get("confidence") == "High":
+                cand["confidence"] = "Medium"
+                cand["confidence_gated"] = True
+
     # 6. Extract / Build Company Profile
     raw_profile = raw_response.get("profile", {}) if isinstance(raw_response, dict) else {}
     if resolved_profile and resolved_profile.get("segments"):
@@ -1626,7 +1664,7 @@ def run_with_meta(
         "tenant_id": tenant_id,
         "target_company": clean_target,
         "company_profile": company_profile,
-        "is_low_confidence_profile": len(final_candidates) < 3,
+        "is_low_confidence_profile": profile_is_low_conf or (len(final_candidates) < 3),
         "candidates_count": len(final_candidates),
         "candidates": final_candidates,
         "extraction_method": extraction_method,

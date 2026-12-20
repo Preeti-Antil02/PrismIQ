@@ -3,10 +3,13 @@ import json
 import logging
 import os
 import re
+import shutil
 import ssl
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from bs4 import BeautifulSoup
 import requests
@@ -104,6 +107,128 @@ def resolve_official_domain(company_name: str, hint_url: Optional[str] = None) -
     return None
 
 
+def _extract_html_metadata(soup: BeautifulSoup) -> Dict[str, str]:
+    """Extract title, meta description, og:title, og:description, and keywords from HTML."""
+    meta: Dict[str, str] = {}
+    try:
+        if soup.title and soup.title.string:
+            t = re.sub(r"\s+", " ", soup.title.string).strip()
+            if t:
+                meta["title"] = t
+
+        def _get_meta(attr_name: str, attr_val: str) -> str:
+            tag = soup.find("meta", attrs={attr_name: re.compile(f"^{re.escape(attr_val)}$", re.I)})
+            if tag and tag.get("content"):
+                return re.sub(r"\s+", " ", str(tag["content"])).strip()
+            return ""
+
+        desc = _get_meta("name", "description") or _get_meta("property", "og:description")
+        if desc:
+            meta["description"] = desc
+
+        og_title = _get_meta("property", "og:title")
+        if og_title and og_title != meta.get("title"):
+            meta["og_title"] = og_title
+
+        keywords = _get_meta("name", "keywords")
+        if keywords:
+            meta["keywords"] = keywords
+    except Exception:
+        pass
+    return meta
+
+
+def _format_metadata_prefix(meta: Dict[str, str]) -> str:
+    """Format extracted HTML metadata into a compact, readable text prefix."""
+    parts = []
+    if meta.get("title"):
+        parts.append(f"Title: {meta['title']}")
+    if meta.get("description"):
+        parts.append(f"Description: {meta['description']}")
+    if meta.get("og_title") and meta["og_title"] not in (meta.get("title") or ""):
+        parts.append(f"OG Title: {meta['og_title']}")
+    if meta.get("keywords"):
+        parts.append(f"Keywords: {meta['keywords']}")
+    return " | ".join(parts)
+
+
+def _extract_anchor_keywords_from_text(text: str, company_name: str, max_terms: int = 5) -> str:
+    """Extract high-signal domain/product keywords from Title/Description metadata for anchored search."""
+    if not text:
+        return ""
+    # Focus on Title/Description prefix if present
+    head = text.split("\n")[0][:300]
+    head = re.sub(r"\b(Title|Description|OG Title|Keywords):\s*", " ", head, flags=re.I)
+    head = re.sub(r"\b(skip to main content|home|welcome to|official site|official website)\b", " ", head, flags=re.I)
+    stop = {
+        "the", "and", "for", "with", "from", "that", "this", "your", "our", "are",
+        "was", "were", "have", "has", "will", "can", "all", "not", "but", "into",
+        "more", "about", "india", "indias", "best", "top", "number", "buy", "sell",
+        "connect", "platform", "app", "online", "www", "com", "org", "net",
+    }
+    comp_tokens = set(re.findall(r"[a-z0-9]+", company_name.lower()))
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9+#-]{2,}", head)
+    picked: List[str] = []
+    seen = set()
+    for tok in tokens:
+        low = tok.lower()
+        if low in stop or low in comp_tokens or low in seen:
+            continue
+        seen.add(low)
+        picked.append(tok)
+        if len(picked) >= max_terms:
+            break
+    return " ".join(picked)
+
+
+def _fetch_spa_rendered_page(target_url: str, timeout_sec: int = 18) -> Tuple[str, List[str]]:
+    """
+    Render a JS-heavy / SPA page using Node + puppeteer-core via backend/src/spa_renderer.mjs.
+    Returns (formatted_text, internal_links) or ("", []) if unavailable or failed.
+    """
+    node_bin = shutil.which("node")
+    script_path = Path(__file__).resolve().parent / "spa_renderer.mjs"
+    repo_root = Path(__file__).resolve().parent.parent.parent
+    if not node_bin or not script_path.exists():
+        return "", []
+    if not (repo_root / "node_modules" / "puppeteer-core").exists():
+        return "", []
+
+    try:
+        proc = subprocess.run(
+            [node_bin, str(script_path), target_url],
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_sec,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            return "", []
+        # Parse last JSON line in stdout
+        raw_line = proc.stdout.strip().splitlines()[-1]
+        payload = json.loads(raw_line)
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            return "", []
+
+        meta = {}
+        if payload.get("title"):
+            meta["title"] = str(payload["title"]).strip()
+        if payload.get("description"):
+            meta["description"] = str(payload["description"]).strip()
+        meta_prefix = _format_metadata_prefix(meta)
+        body_text = re.sub(r"\s+", " ", str(payload.get("text") or "")).strip()
+        if not body_text and not meta_prefix:
+            return "", []
+        combined = f"{meta_prefix}\n{body_text}".strip() if (meta_prefix and body_text) else (body_text or meta_prefix)
+        links = [str(u) for u in (payload.get("internalLinks") or []) if isinstance(u, str) and u.startswith("http")]
+        return combined, links[:4]
+    except Exception as e:
+        logger.debug(f"SPA render fallback failed for {target_url}: {e}")
+        return "", []
+
+
 def fetch_company_page_text(url_or_domain: str, max_chars: int = 4000) -> Tuple[str, List[str]]:
     """
     Fetch visible text from company homepage and up to 2 key subpages (/about, /products, /features).
@@ -143,6 +268,8 @@ def fetch_company_page_text(url_or_domain: str, max_chars: int = 4000) -> Tuple[
 
         try:
             soup = BeautifulSoup(html_text, "html.parser")
+            meta = _extract_html_metadata(soup)
+            meta_prefix = _format_metadata_prefix(meta)
             
             # Extract internal subpage links before stripping tags
             internal_links = []
@@ -162,7 +289,11 @@ def fetch_company_page_text(url_or_domain: str, max_chars: int = 4000) -> Tuple[
             blocked_signals = ["your request has been blocked", "access denied", "attention required! | cloudflare", "robot or automated process"]
             if any(sig in text.lower() for sig in blocked_signals):
                 return "", []
-            return text, internal_links[:4]
+            if meta_prefix and meta_prefix.lower() not in text.lower():
+                combined = f"{meta_prefix}\n{text}".strip() if text else meta_prefix
+            else:
+                combined = text
+            return combined, internal_links[:4]
 
         except Exception as e:
             logger.debug(f"Error parsing page {target_url}: {e}")
@@ -180,6 +311,15 @@ def fetch_company_page_text(url_or_domain: str, max_chars: int = 4000) -> Tuple[
         home_text, subpage_links = _fetch_single_page(f"https://www.{clean_dom}")
         if home_text:
             base_url = f"https://www.{clean_dom}"
+
+    # 1b. Headless SPA rendering fallback when static HTML is thin (e.g. React/Next/Vite CSR)
+    body_only = home_text.split("\n", 1)[1] if "\n" in home_text else home_text
+    if (not home_text or len(body_only.strip()) < 200) and not os.getenv("PYTEST_CURRENT_TEST"):
+        spa_text, spa_links = _fetch_spa_rendered_page(base_url)
+        if spa_text and len(spa_text) > len(home_text) + 20:
+            home_text = spa_text
+            if spa_links:
+                subpage_links = spa_links
 
     if home_text:
         fetched_urls.append(base_url)
@@ -303,33 +443,42 @@ def resolve_company_profile(
     if domain:
         fetched_text, fetched_urls = fetch_company_page_text(domain)
 
+    meta_anchor = _extract_anchor_keywords_from_text(fetched_text, clean_name)
+
     # Fallback to search snippets & Wikipedia summary if direct HTML fetch was blocked or thin
     if not fetched_text or len(fetched_text) < 150:
         try:
             from src import search_provider
-            search_res = search_provider.search_web_structured(f"{clean_name} official products platforms overview", max_results=4)
+            anchored_query = (
+                f'"{clean_name}" {meta_anchor} {domain or ""}'.strip()
+                if meta_anchor
+                else f'"{clean_name}" {domain or ""} official products platforms overview'.strip()
+            )
+            search_res = search_provider.search_web_structured(anchored_query, max_results=4)
             snippets = [r.get("snippet", "") for r in search_res if r.get("snippet")]
             if snippets:
-                fetched_text = "\n\n".join(snippets)[:4000]
+                snippet_block = "\n\n".join(snippets)
+                fetched_text = f"{fetched_text}\n\n{snippet_block}".strip()[:4000] if fetched_text else snippet_block[:4000]
                 fetched_urls.extend([r.get("url", "") for r in search_res if r.get("url")])
         except Exception as e:
             logger.debug(f"Search snippet fallback error for '{clean_name}': {e}")
 
-        # Also query Wikipedia REST summary for authoritative overview and multi-segment offerings
-        try:
-            w_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean_name)}"
-            w_resp = requests.get(w_url, headers={"User-Agent": "PrismIQ-Intelligence/1.0 (research@prismiq.ai)"}, timeout=3.5)
-            if w_resp.status_code == 200:
-                w_data = w_resp.json()
-                w_extract = w_data.get("extract", "")
-                if w_extract:
-                    if fetched_text:
-                        fetched_text = f"{w_extract}\n\n{fetched_text}"[:4000]
-                    else:
-                        fetched_text = w_extract
-                    fetched_urls.append(f"https://en.wikipedia.org/wiki/{urllib.parse.quote(clean_name)}")
-        except Exception as e:
-            logger.debug(f"Wikipedia summary profile fallback error for '{clean_name}': {e}")
+        # Also query Wikipedia REST summary only when no domain-specific meta anchor contradicts it
+        if not meta_anchor:
+            try:
+                w_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(clean_name)}"
+                w_resp = requests.get(w_url, headers={"User-Agent": "PrismIQ-Intelligence/1.0 (research@prismiq.ai)"}, timeout=3.5)
+                if w_resp.status_code == 200:
+                    w_data = w_resp.json()
+                    w_extract = w_data.get("extract", "")
+                    if w_extract:
+                        if fetched_text:
+                            fetched_text = f"{w_extract}\n\n{fetched_text}"[:4000]
+                        else:
+                            fetched_text = w_extract
+                        fetched_urls.append(f"https://en.wikipedia.org/wiki/{urllib.parse.quote(clean_name)}")
+            except Exception as e:
+                logger.debug(f"Wikipedia summary profile fallback error for '{clean_name}': {e}")
 
     # If web text was successfully retrieved, extract profile grounded in fetched text
     raw_profile = None
@@ -420,4 +569,5 @@ def resolve_company_profile(
         "is_low_confidence": is_low_confidence,
         "fetched_urls": fetched_urls,
         "evidence_text_length": len(fetched_text),
+        "meta_keywords": meta_anchor,
     }
